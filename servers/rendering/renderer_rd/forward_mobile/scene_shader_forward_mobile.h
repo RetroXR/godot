@@ -140,6 +140,9 @@ public:
 				// `2.0` if `true`, `1.0` if `false`.
 				uint32_t luminance_multiplier : 1;
 				uint32_t material_feedback : 1;
+				// Tonemap and encode in the scene shader: no tonemap pass follows. In packed_2 on 4.8:
+				// packed_0 is full since scene_use_reflection_color.
+				uint32_t direct_output : 1;
 			};
 		};
 	};
