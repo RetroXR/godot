@@ -69,6 +69,9 @@ public:
 		String texture_footprint_code; // Writes the finest footprint to texture_gradients[0].
 		String texture_debug_macro; // MACRO(sampler, ddx, ddy, rank), rank 2 for source_color.
 
+		// A rename for one arity of a built-in only, keyed "name/argument count"
+		// (texture/3 is texture with a bias). Wins over function_renames.
+		HashMap<String, String> function_renames_by_arity;
 		HashMap<StringName, bool *> write_flag_pointers;
 		HashMap<StringName, Pair<int *, int>> stencil_mode_values;
 		int *stencil_reference = nullptr;
