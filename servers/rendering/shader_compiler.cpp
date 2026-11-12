@@ -1642,7 +1642,11 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 								texture_call_start = code.length();
 								code += texture_grad ? "textureGrad" : "textureLod";
 							} else {
-								const String *renamed_function = p_actions.function_renames.getptr(vnode->name);
+								// onode->arguments[0] is the function's own name.
+								const String *renamed_function = p_actions.function_renames_by_arity.getptr(String(vnode->name) + "/" + itos(onode->arguments.size() - 1));
+								if (!renamed_function) {
+									renamed_function = p_actions.function_renames.getptr(vnode->name);
+								}
 								code += renamed_function ? *renamed_function : String(vnode->name);
 							}
 						} else if (p_default_actions.renames.has(vnode->name)) {
