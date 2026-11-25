@@ -462,6 +462,17 @@ void (*type_init_function_table[])(Variant *) = {
 #define METHOD_CALL_ON_NULL_VALUE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a null value."
 #define METHOD_CALL_ON_FREED_INSTANCE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a previously freed instance."
 
+#ifndef DEBUG_ENABLED
+// Release builds skip the debug null check and would call the method on a null `this`.
+// Stop the function instead, as a debug build does, and say where.
+#define RELEASE_BREAK_ON_NULL_BASE(m_obj, m_method)                                                                    \
+	if (unlikely(!(m_obj))) {                                                                                          \
+		_err_print_error(String(name).utf8().get_data(), String(source).utf8().get_data(), line,                       \
+				String(METHOD_CALL_ON_NULL_VALUE_ERROR(m_method)).utf8().get_data(), false, ERR_HANDLER_SCRIPT); \
+		OPCODE_BREAK;                                                                                                   \
+	}
+#endif
+
 Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state) {
 	GodotProfileZoneScript(this, source, name, name, _initial_line);
 
@@ -2048,6 +2059,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				}
 #else
 				Object *base_obj = base->operator Object *();
+				RELEASE_BREAK_ON_NULL_BASE(base_obj, method);
 #endif
 				Variant **argptrs = instruction_args;
 
@@ -2293,6 +2305,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				}
 #else
 				Object *base_obj = *VariantInternal::get_object(base);
+				RELEASE_BREAK_ON_NULL_BASE(base_obj, method);
 #endif
 
 				Variant **argptrs = instruction_args;
@@ -2346,6 +2359,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				}
 #else
 				Object *base_obj = *VariantInternal::get_object(base);
+				RELEASE_BREAK_ON_NULL_BASE(base_obj, method);
 #endif
 				Variant **argptrs = instruction_args;
 #ifdef DEBUG_ENABLED
