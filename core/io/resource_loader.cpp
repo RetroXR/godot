@@ -644,6 +644,16 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		// with the task later.
 		load_task.status = THREAD_LOAD_FAILED;
 		thread_load_mutex.unlock();
+		// RetroXR: undo what this function set up, as the normal exit below does. clear_thread_load_tasks() frees
+		// `load_task` once this returns, and `curr_load_task` (thread_local) was left pointing at it: the next load on
+		// this worker -- a GDScript task still queued at quit -- registered itself into the freed task's sub_tasks
+		// under thread_load_mutex and probed for ever, and every loader and exit_languages_threads() waited on it (a
+		// hang at quit, desktop, cdb 2026-12-03). The message queue override this load installed went with it.
+		if (load_nesting == 0 && own_mq_override) {
+			MessageQueue::set_thread_singleton_override(nullptr);
+			memdelete(own_mq_override);
+		}
+		curr_load_task = curr_load_task_backup;
 		return;
 	}
 
