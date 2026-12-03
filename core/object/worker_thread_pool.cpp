@@ -237,6 +237,24 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 		return;
 	}
 
+	// RetroXR: a task posted while the languages are exiting runs on the calling thread. Waiting here for the runlevel
+	// to move on could not end when the caller is a pool thread exit_languages_threads() is itself waiting on: the
+	// rendering server's (thread_model separate) drew a frame queued before quit, compiled a pipeline it had not
+	// seen, posted the compile here and slept, while the main thread waited for it to leave the languages -- a
+	// hang at quit, every thread asleep (desktop Mobile renderer, 1 run in ~10, cdb 2026-12-03). The caller is
+	// first counted out of the languages, as it would have been back in its loop, then runs the tasks itself, as a
+	// pool with no threads does; nothing reaches a worker that has already left the languages.
+	if (runlevel == RUNLEVEL_EXIT_LANGUAGES && !p_pump_task) {
+		if (thread_ids.has(Thread::get_caller_id())) {
+			_handle_runlevel(&threads[thread_ids[Thread::get_caller_id()]], p_lock);
+		}
+		p_lock.temp_unlock();
+		for (uint32_t i = 0; i < p_count; i++) {
+			_process_task(p_tasks[i]);
+		}
+		p_lock.temp_relock();
+		return;
+	}
 	while (runlevel == RUNLEVEL_EXIT_LANGUAGES) {
 		control_cond_var.wait(p_lock);
 	}
