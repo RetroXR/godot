@@ -712,9 +712,23 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 	compile_data.version = p_version;
 	compile_data.group = p_group;
 
+	p_version->group_loaded_from_cache.write[p_group] = true;
+
+	// A pool thread loads the group itself (RetroXR), for the reason it compiles one inline in
+	// _compile_version_start: a group task it then waited on in _compile_version_end could find no
+	// free worker to run it. On 4.8 a cache load is a group task too (#119123), so the hang that a
+	// cold cache caused on a Quest would come back with a warm one.
+	if (WorkerThreadPool::get_singleton()->get_thread_index() != -1) {
+		for (uint32_t i = 0; i < variant_count; i++) {
+			_load_variant_from_cache(i, compile_data);
+		}
+		p_version->group_compilation_tasks.write[p_group] = 0;
+		_compile_version_end_inline(p_version, p_group);
+		return true;
+	}
+
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_load_variant_from_cache, compile_data, variant_count, -1, true, "LoadVariantFromCache");
 	p_version->group_compilation_tasks.write[p_group] = group_task;
-	p_version->group_loaded_from_cache.write[p_group] = true;
 
 	return true;
 }
