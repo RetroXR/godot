@@ -9,7 +9,9 @@ def get_opts(platform):
         BoolVariable(
             "etcpak_export_templates",
             "Enable S3TC and ETC image compression in export template builds (increases binary size)",
-            False,
+            # RetroXR: on for Android, where the Quest compresses PDF pages and scraped art to ETC2
+            # at run time (Image.compress); it replaces the 4.7.2 branch's etc2-encoder patch.
+            platform == "android",
         ),
     ]
 
