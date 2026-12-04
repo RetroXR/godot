@@ -617,6 +617,18 @@ bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<Bin
 					p_thread_data->pre_exited_languages = true;
 					runlevel_data.pre_exit_languages.num_idle_threads++;
 					control_cond_var.notify_all();
+					// RetroXR: _switch_runlevel() wakes every thread ONCE. A thread that woke while a task was still
+					// queued did not count itself; if another thread then took that task, it found the queue empty
+					// and went back to sleep uncounted, and nothing woke it again: exit_languages_threads() waited
+					// for ever with both queues empty (6 of 20 counted, seen in a debugger, 2026-12-04; more often
+					// with texture streaming, which keeps work in flight at quit). The queues are empty NOW, so
+					// wake every thread that has not counted itself, to look again.
+					for (uint32_t i = 0; i < threads.size(); i++) {
+						if (!threads[i].pre_exited_languages && &threads[i] != p_thread_data) {
+							threads[i].signaled = true;
+							threads[i].cond_var.notify_one();
+						}
+					}
 				}
 			}
 		} break;
