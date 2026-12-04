@@ -12,6 +12,9 @@
 #define SCENE_DATA_FLAGS_USE_UV2_MATERIAL (1 << 6)
 #define SCENE_DATA_FLAGS_USE_PANCAKE_SHADOWS (1 << 7)
 #define SCENE_DATA_FLAGS_IN_SHADOW_PASS (1 << 8)
+#define SCENE_DATA_FLAGS_USE_DEPTH_FOG (1 << 9)
+#define SCENE_DATA_FLAGS_DEBUG_VOLUMETRIC_FOG (1 << 10)
+#define SCENE_DATA_FLAGS_DEBUG_VOLUMETRIC_FOG_TRANSMITTANCE (1 << 11)
 
 struct SceneData {
 	mat4 projection_matrix;
@@ -85,6 +88,10 @@ struct SceneData {
 	float IBL_exposure_normalization;
 	uint camera_visible_layers;
 	float pass_alpha_multiplier;
+	float fog_sky_affect;
+	uint frame_number; // Monotonic, unlike taa_frame_count which wraps with the jitter cycle.
+	uint pad_std140_0;
+	uint pad_std140_1;
 
 	// Tonemapping applied in the scene shader when it draws straight into the render target.
 	vec4 tonemapper_params;
