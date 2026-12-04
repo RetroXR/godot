@@ -1594,6 +1594,10 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	allocator_info.physicalDevice = physical_device;
 	allocator_info.device = vk_device;
 	allocator_info.instance = context_driver->instance_get();
+	// RetroXR: VMA takes device memory in blocks of this size and returns a block only once it
+	// is empty. At the default 256 MiB a Quest 3 kept ~350 MB more GPU memory for the same
+	// textures (performance.md, "VMA block size"); 64 MiB gives it back.
+	allocator_info.preferredLargeHeapBlockSize = 64 * 1024 * 1024;
 	const bool use_1_3_features = physical_device_properties.apiVersion >= VK_API_VERSION_1_3;
 	if (use_1_3_features) {
 		allocator_info.flags |= VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE5_BIT;
