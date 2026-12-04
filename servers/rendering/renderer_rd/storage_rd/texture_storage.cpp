@@ -4683,10 +4683,58 @@ void TextureStorage::render_target_set_override(RID p_render_target, RID p_color
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
 
+	const bool had_color_override = rt->overridden.color.is_valid();
 	rt->overridden.color = p_color_texture;
 	rt->overridden.depth = p_depth_texture;
 	rt->overridden.velocity = p_velocity_texture;
 	rt->overridden.velocity_depth = p_velocity_depth_texture;
+
+	// RetroXR: a target whose color is overridden (an XR viewport, drawn into the
+	// swapchain image every frame) never draws into its own color buffer, which
+	// was allocated when it was first sized and kept for the whole session: on a
+	// Quest 3 two 2940x3080 layers, 54 MB. Free it when an override arrives and
+	// build it again if the override is ever taken away.
+	if (p_color_texture.is_valid() && !had_color_override) {
+		_release_render_target_color(rt);
+	} else if (p_color_texture.is_null() && had_color_override) {
+		_update_render_target(rt);
+	}
+}
+
+void TextureStorage::_release_render_target_color(RenderTarget *rt) {
+	if (rt->color.is_null()) {
+		return;
+	}
+	if (rt->backbuffer.is_valid()) {
+		RD::get_singleton()->free_rid(rt->backbuffer);
+		rt->backbuffer = RID();
+		rt->backbuffer_mipmaps.clear();
+		rt->backbuffer_uniform_set = RID(); // chain deleted
+	}
+	rt->framebuffer_uniform_set = RID(); // chain deleted
+	rt->color_slices.clear(); // freed with their parent
+	if (rt->texture.is_valid()) {
+		// The viewport's own texture (Viewport.get_texture()) was a view of the
+		// color buffer: point it at black, so anything that samples it reads
+		// black rather than a freed texture.
+		Texture *tex = get_texture(rt->texture);
+		if (RD::get_singleton()->texture_is_valid(tex->rd_texture)) {
+			RD::get_singleton()->free_rid(tex->rd_texture);
+		}
+		if (RD::get_singleton()->texture_is_valid(tex->rd_texture_srgb)) {
+			RD::get_singleton()->free_rid(tex->rd_texture_srgb);
+		}
+		RID black = texture_rd_get_default(DEFAULT_RD_TEXTURE_BLACK);
+		tex->rd_texture = RD::get_singleton()->texture_create_shared(RD::TextureView(), black);
+		tex->rd_texture_srgb = RID();
+		Vector<RID> proxies = tex->proxies;
+		for (int i = 0; i < proxies.size(); i++) {
+			texture_proxy_update(proxies[i], rt->texture);
+		}
+	}
+	RD::get_singleton()->free_rid(rt->color);
+	rt->color = RID();
+	print_verbose(vformat("RetroXR: render target %dx%d x%d: its own color buffer freed (drawn through an override)", rt->size.width, rt->size.height, rt->view_count));
 }
 
 RID TextureStorage::render_target_get_override_color(RID p_render_target) const {
@@ -4927,6 +4975,20 @@ RID TextureStorage::render_target_get_rd_texture(RID p_render_target) {
 RID TextureStorage::render_target_get_rd_texture_slice(RID p_render_target, uint32_t p_layer) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL_V(rt, RID());
+
+	// RetroXR: an overridden target draws into the override (as
+	// render_target_get_rd_texture already says), never its own color buffer.
+	if (rt->overridden.color.is_valid()) {
+		if (rt->view_count == 1) {
+			return rt->overridden.color;
+		}
+		ERR_FAIL_UNSIGNED_INDEX_V(p_layer, rt->view_count, RID());
+		RenderTarget::RTOverridden::SliceKey key(rt->overridden.color, p_layer);
+		if (!rt->overridden.cached_slices.has(key)) {
+			rt->overridden.cached_slices[key] = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), rt->overridden.color, p_layer, 0);
+		}
+		return rt->overridden.cached_slices[key];
+	}
 
 	if (rt->view_count == 1) {
 		return rt->color;
@@ -5299,6 +5361,10 @@ void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, cons
 
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	// RetroXR: an overridden target has no color buffer of its own to copy.
+	if (rt->color.is_null()) {
+		return;
+	}
 	if (!rt->backbuffer.is_valid()) {
 		_create_render_target_backbuffer(rt);
 	}
@@ -5382,6 +5448,10 @@ void TextureStorage::render_target_clear_back_buffer(RID p_render_target, const 
 void TextureStorage::render_target_gen_back_buffer_mipmaps(RID p_render_target, const Rect2i &p_region) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	// RetroXR: an overridden target has no color buffer of its own to copy.
+	if (rt->color.is_null()) {
+		return;
+	}
 
 	CopyEffects *copy_effects = CopyEffects::get_singleton();
 	ERR_FAIL_NULL(copy_effects);
