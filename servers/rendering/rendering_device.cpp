@@ -2264,7 +2264,10 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 				uint32_t pitch = get_compressed_image_format_pixels_shifted(texture->format, width * pixel_size * block_w);
 				uint32_t pitch_step = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_DATA_ROW_PITCH_STEP);
 				pitch = STEPIFY(pitch, pitch_step);
-				uint32_t to_allocate = get_compressed_image_format_pixels_shifted(texture->format, pitch * height);
+				// A level is height / block_h rows of blocks, each `pitch` bytes long. This reserved pitch * height, block_h
+				// times what a block-compressed level holds: a 2048x2048 BC7 texture with its mipmaps (5.6 MiB) took 22.4 MiB
+				// of staging, so the transfer worker that uploaded it kept a 32 MiB staging buffer instead of an 8 MiB one.
+				uint32_t to_allocate = pitch * (height / block_h);
 
 				if (copy_pass) {
 					const uint8_t *read_ptr_mipmap_layer = read_ptr_mipmap + (tight_mip_size / depth) * z;
