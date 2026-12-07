@@ -1333,6 +1333,17 @@ bool OpenXRAPI::create_main_swapchains(const Size2i &p_size) {
 	ERR_FAIL_COND_V(session == XR_NULL_HANDLE, false);
 
 	render_state.main_swapchain_size = p_size;
+	{
+		// LOCAL PATCH (RetroXR): the main thread keeps its own copy of this size (get_render_target_size() off the
+		// render thread), and process() only ever GROWS it, to match the grow-only rule in pre_draw_viewport(). But the
+		// swapchain is also remade when subsampled images are switched on or off, at the recommended size of the moment,
+		// which may be SMALLER: an eye buffer scale below 1 applied as Meta foveation starts. The main thread then went
+		// on sizing the XR viewport at the old size, and draw_viewports() skipped every frame for good ("XR viewport has
+		// not been resized to the XR render target size yet"): a black headset at full frame rate. Say what was made.
+		MutexLock lock(made_swapchain_mutex);
+		made_swapchain_size = p_size;
+		made_swapchain_count++;
+	}
 	uint32_t sample_count = 1;
 
 	// We start with our color swapchain...
@@ -2706,6 +2717,16 @@ bool OpenXRAPI::process() {
 
 	if (!running) {
 		return false;
+	}
+
+	// LOCAL PATCH (RetroXR): a swapchain the render thread has made since the last frame is the size, whichever way it
+	// went (see create_main_swapchains).
+	{
+		MutexLock lock(made_swapchain_mutex);
+		if (made_swapchain_count != made_swapchain_seen) {
+			made_swapchain_seen = made_swapchain_count;
+			main_swapchain_size = made_swapchain_size;
+		}
 	}
 
 	// Store the swapchain size for the main thread.

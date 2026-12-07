@@ -38,6 +38,7 @@
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
+#include "core/os/mutex.h"
 #include "core/string/ustring.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/vector.h"
@@ -152,6 +153,12 @@ private:
 	double render_target_size_multiplier = 1.0;
 	Rect2i render_region;
 	Size2i main_swapchain_size;
+	// LOCAL PATCH (RetroXR): the size the render thread last made the main swapchain at, and how many times it has
+	// made one, so process() takes a swapchain remade SMALLER as well (see create_main_swapchains).
+	Mutex made_swapchain_mutex;
+	Size2i made_swapchain_size;
+	uint64_t made_swapchain_count = 0;
+	uint64_t made_swapchain_seen = 0;
 
 	OpenXRGraphicsExtensionWrapper *graphics_extension = nullptr;
 	XrSystemGraphicsProperties graphics_properties;
