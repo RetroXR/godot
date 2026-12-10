@@ -653,7 +653,14 @@ void ShaderRD::_load_variant_from_cache(uint32_t p_variant, CompileData p_data) 
 		return; // Variant is disabled, return.
 	}
 
-	p_data.version->variants.write[variant] = RD::get_singleton()->shader_create_from_bytecode_with_samplers(p_data.version->variant_data[variant], p_data.version->variants[variant], immutable_samplers);
+	RID shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(p_data.version->variant_data[variant], p_data.version->variants[variant], immutable_samplers);
+
+	if (shader.is_null()) {
+		p_data.version->group_loaded_from_cache.write[p_data.group] = false;
+		_compile_variant(p_variant, p_data);
+	} else {
+		p_data.version->variants.write[variant] = shader;
+	}
 }
 
 bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
@@ -712,6 +719,8 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 	compile_data.version = p_version;
 	compile_data.group = p_group;
 
+	// Set before the variants load (upstream, 4.8 RC 3): a cached variant that fails to load sets it `false` and is
+	// compiled again, and _compile_version_end_inline saves the group again.
 	p_version->group_loaded_from_cache.write[p_group] = true;
 
 	// A pool thread loads the group itself (RetroXR), for the reason it compiles one inline in
@@ -812,6 +821,8 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
 }
 
 void ShaderRD::_compile_version_end_inline(Version *p_version, int p_group) {
+	// A compile counts its variants; a cache load does not.
+	const bool compiled = p_version->group_compile_remaining[p_group] != nullptr;
 	if (p_version->group_compile_remaining[p_group] != nullptr) {
 		memdelete(p_version->group_compile_remaining[p_group]);
 		p_version->group_compile_remaining.write[p_group] = nullptr;
@@ -846,8 +857,14 @@ void ShaderRD::_compile_version_end_inline(Version *p_version, int p_group) {
 		return;
 	}
 
-	// Saved to the shader cache already, by the group's last variant to finish
-	// compiling (_compile_variant).
+	// A compile saved the group already, by its last variant to finish (_compile_variant). A cache
+	// load that had to compile a variant again (the driver refused its bytecode) is saved here,
+	// as upstream does, or that group would be compiled again at every launch.
+#if ENABLE_SHADER_CACHE
+	if (!compiled && shader_cache_user_dir_valid && !p_version->group_loaded_from_cache[p_group]) {
+		_save_to_cache(p_version, p_group);
+	}
+#endif
 	p_version->valid = true;
 }
 
