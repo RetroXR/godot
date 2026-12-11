@@ -603,6 +603,14 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	// can and will fill the validation layers with useless info otherwise if not enabled.
 	_register_requested_device_extension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, false);
 
+#ifdef WINDOWS_ENABLED
+	// RetroXR: lets an extension import a Windows NT handle into Godot's device
+	// (VK_KHR_external_memory_win32), so an emulator core's D3D11/D3D12 frame is
+	// sampled where it was drawn instead of read back through host memory.
+	// Optional: nothing here uses it, and a device without it is unchanged.
+	_register_requested_device_extension("VK_KHR_external_memory_win32", false);
+#endif
+
 	if (Engine::get_singleton()->is_generate_spirv_debug_info_enabled()) {
 		_register_requested_device_extension(VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, true);
 	}
