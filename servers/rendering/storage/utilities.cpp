@@ -51,12 +51,18 @@ void Dependency::deleted_notify(const RID &p_rid) {
 }
 
 Dependency::~Dependency() {
-#ifdef DEBUG_ENABLED
+	// Unhook from every tracker still pointing here in ALL builds, not only debug ones.
+	// At shutdown the storages (meshes, materials, ...) are freed before the scene's
+	// leftover instances, so an instance leaked past the scene tree still tracks a
+	// dependency that is gone; its ~DependencyTracker then erased itself from this
+	// freed map, which aborted release builds in HashMap::erase ("double free or
+	// corruption"). Debug builds never crashed because they already did this.
 	if (instances.size()) {
+#ifdef DEBUG_ENABLED
 		WARN_PRINT("Leaked instance dependency: Bug - did not call instance_notify_deleted when freeing.");
+#endif
 		for (const KeyValue<DependencyTracker *, uint32_t> &E : instances) {
 			E.key->dependencies.erase(this);
 		}
 	}
-#endif
 }
