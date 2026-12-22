@@ -2581,7 +2581,9 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create_shared(TextureID p_or
 	if (enabled_device_extension_names.has(VK_KHR_MAINTENANCE_2_EXTENSION_NAME)) {
 		// May need to make VK_KHR_maintenance2 mandatory and thus has Vulkan 1.1 be our minimum supported version
 		// if we require setting this information. Vulkan 1.0 may simply not care.
-		if (image_view_create_info.format != owner_tex_info->vk_view_create_info.format) {
+		// An image we did not create (texture_create_from_extension()) has no usage on record here. Its view takes the
+		// image's own usage when none is given; giving zero is invalid.
+		if (image_view_create_info.format != owner_tex_info->vk_view_create_info.format && owner_tex_info->vk_create_info.usage != 0) {
 			VkImageViewUsageCreateInfo *usage_info = ALLOCA_SINGLE(VkImageViewUsageCreateInfo);
 			*usage_info = {};
 			usage_info->sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
