@@ -203,7 +203,9 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 		texture_samples = RD::TEXTURE_SAMPLES_1;
 	} else {
 		texture_samples = msaa_to_samples(msaa_3d);
-		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), get_color_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
+		if (can_be_storage) {
+			get_color_msaa();
+		} // Else made when first asked for: a pass drawn straight into the render target uses get_color_msaa_direct() instead.
 		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, get_depth_format(false, true, can_be_storage), get_depth_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
 	}
 
@@ -649,6 +651,37 @@ RID RenderSceneBuffersRD::get_depth_texture(const uint32_t p_layer) {
 	} else {
 		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, p_layer, 0);
 	}
+}
+
+RID RenderSceneBuffersRD::get_color_msaa() {
+	ERR_FAIL_COND_V(msaa_3d == RSE::VIEWPORT_MSAA_DISABLED, RID());
+
+	if (!has_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA)) {
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), get_color_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
+	}
+	return get_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA);
+}
+
+// The MSAA color buffer of a pass that resolves straight into the render target. Vulkan requires a resolve
+// attachment to have the format of the color attachment it resolves (VUID-VkSubpassDescription2-externalFormatResolve-09339),
+// so this one takes the target's format rather than the scene's.
+RID RenderSceneBuffersRD::get_color_msaa_direct(RD::DataFormat p_target_format, bool p_subsampled) {
+	ERR_FAIL_COND_V(msaa_3d == RSE::VIEWPORT_MSAA_DISABLED, RID());
+
+	RD::TextureFormat tf;
+	tf.format = p_target_format;
+	if (view_count > 1) {
+		tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+	}
+	tf.width = internal_size.x;
+	tf.height = internal_size.y;
+	tf.array_layers = view_count;
+	tf.samples = texture_samples;
+	tf.usage_bits = get_color_usage_bits(false, true, can_be_storage);
+	tf.is_discardable = true;
+	tf.is_subsampled = p_subsampled;
+
+	return create_texture_from_format(RB_SCOPE_BUFFERS, p_subsampled ? RB_TEX_COLOR_MSAA_DIRECT_SUBSAMPLED : RB_TEX_COLOR_MSAA_DIRECT, tf);
 }
 
 // Subsampled textures.

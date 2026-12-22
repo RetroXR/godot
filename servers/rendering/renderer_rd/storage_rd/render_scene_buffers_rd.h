@@ -50,6 +50,8 @@
 #define RB_TEX_COLOR_UPSCALED SNAME("color_upscaled")
 #define RB_TEX_COLOR_SUBSAMPLED SNAME("color_subsampled")
 #define RB_TEX_COLOR_MSAA_SUBSAMPLED SNAME("color_msaa_subsampled")
+#define RB_TEX_COLOR_MSAA_DIRECT SNAME("color_msaa_direct")
+#define RB_TEX_COLOR_MSAA_DIRECT_SUBSAMPLED SNAME("color_msaa_direct_subsampled")
 #define RB_TEX_DEPTH SNAME("depth")
 #define RB_TEX_DEPTH_MSAA SNAME("depth_msaa")
 #define RB_TEX_DEPTH_SUBSAMPLED SNAME("depth_subsampled")
@@ -274,12 +276,12 @@ public:
 		alpha_only_view.swizzle_a = RD::TEXTURE_SWIZZLE_A;
 		return get_texture_slice_view(RB_SCOPE_BUFFERS, RB_TEX_COLOR, p_layer, 0, 1, 1, alpha_only_view);
 	}
-	_FORCE_INLINE_ RID get_color_msaa() const {
-		return get_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA);
-	}
-	_FORCE_INLINE_ RID get_color_msaa(uint32_t p_layer) {
+	RID get_color_msaa();
+	RID get_color_msaa(uint32_t p_layer) {
+		get_color_msaa(); // Make sure it exists.
 		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, p_layer, 0);
 	}
+	RID get_color_msaa_direct(RD::DataFormat p_target_format, bool p_subsampled);
 
 	bool has_depth_texture();
 	RID get_depth_texture();
@@ -393,8 +395,8 @@ private:
 	// - we don't output an error for missing buffers but just return an empty RID.
 	RID _get_color_texture(bool p_msaa = false) {
 		if (p_msaa) {
-			if (has_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA)) {
-				return get_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA);
+			if (msaa_3d != RSE::VIEWPORT_MSAA_DISABLED) {
+				return get_color_msaa();
 			} else {
 				return RID();
 			}
@@ -407,8 +409,8 @@ private:
 
 	RID _get_color_layer(const uint32_t p_layer, bool p_msaa = false) {
 		if (p_msaa) {
-			if (has_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA)) {
-				return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, p_layer, 0);
+			if (msaa_3d != RSE::VIEWPORT_MSAA_DISABLED) {
+				return get_color_msaa(p_layer);
 			} else {
 				return RID();
 			}

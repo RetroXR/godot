@@ -315,22 +315,28 @@ RID RenderForwardMobile::RenderBufferDataForwardMobile::get_color_fbs(Framebuffe
 	Vector<RID> textures;
 	int color_buffer_id = 0;
 	int depth_buffer_id = 1;
-	if ((p_config_type == FB_CONFIG_RENDER_AND_POST_PASS || p_config_type == FB_CONFIG_DIRECT_PASS) && vrs_texture.is_valid() && texture_storage->render_target_is_subsampled_enabled(render_buffers->get_render_target())) {
-		textures.push_back(use_msaa ? render_buffers->get_color_msaa_subsampled() : render_buffers->get_color_subsampled()); // 0 - color buffer.
-		textures.push_back(use_msaa ? render_buffers->get_depth_msaa_subsampled() : render_buffers->get_depth_subsampled()); // 1 - depth buffer.
-	} else {
-		textures.push_back(use_msaa ? render_buffers->get_color_msaa() : render_buffers->get_internal_texture()); // 0 - color buffer.
-		textures.push_back(use_msaa ? render_buffers->get_depth_msaa() : render_buffers->get_depth_texture()); // 1 - depth buffer.
-	}
 	RID direct_view;
 	if (p_config_type == FB_CONFIG_DIRECT_PASS) {
 		RID render_target = render_buffers->get_render_target();
 		ERR_FAIL_COND_V(render_target.is_null(), RID());
 		direct_view = get_direct_target(render_target, RenderForwardMobile::get_singleton()->direct_target_srgb_view);
 		ERR_FAIL_COND_V(direct_view.is_null(), RID());
-		if (!use_msaa) {
-			textures.write[0] = direct_view; // Draw straight into the target.
+	}
+	const bool subsampled = (p_config_type == FB_CONFIG_RENDER_AND_POST_PASS || p_config_type == FB_CONFIG_DIRECT_PASS) && vrs_texture.is_valid() && texture_storage->render_target_is_subsampled_enabled(render_buffers->get_render_target());
+	if (direct_view.is_valid()) {
+		// 0 - color buffer: the target itself or, under MSAA, a buffer of the target's format that resolves into it.
+		textures.push_back(use_msaa ? render_buffers->get_color_msaa_direct(RD::get_singleton()->texture_get_format(direct_view).format, subsampled) : direct_view);
+		if (subsampled) {
+			textures.push_back(use_msaa ? render_buffers->get_depth_msaa_subsampled() : render_buffers->get_depth_subsampled()); // 1 - depth buffer.
+		} else {
+			textures.push_back(use_msaa ? render_buffers->get_depth_msaa() : render_buffers->get_depth_texture()); // 1 - depth buffer.
 		}
+	} else if (subsampled) {
+		textures.push_back(use_msaa ? render_buffers->get_color_msaa_subsampled() : render_buffers->get_color_subsampled()); // 0 - color buffer.
+		textures.push_back(use_msaa ? render_buffers->get_depth_msaa_subsampled() : render_buffers->get_depth_subsampled()); // 1 - depth buffer.
+	} else {
+		textures.push_back(use_msaa ? render_buffers->get_color_msaa() : render_buffers->get_internal_texture()); // 0 - color buffer.
+		textures.push_back(use_msaa ? render_buffers->get_depth_msaa() : render_buffers->get_depth_texture()); // 1 - depth buffer.
 	}
 	if (vrs_texture.is_valid()) {
 		textures.push_back(vrs_texture); // 2 - vrs texture.
@@ -3403,7 +3409,7 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 		attachment.format = target_format;
 		attachment.usage_flags = target_usage;
 	} else {
-		attachment.format = p_color_format;
+		attachment.format = p_direct ? target_format : p_color_format; // A resolve needs both formats alike.
 		attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, p_can_be_storage);
 	}
 	attachments.push_back(attachment);
