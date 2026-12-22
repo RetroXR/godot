@@ -223,6 +223,7 @@ private:
 				connections_propagated(false) {}
 	};
 	static void _run_load_task(void *p_userdata);
+	static void _run_load_task_from_pool(void *p_userdata);
 
 	static thread_local bool import_thread;
 	static thread_local int load_nesting;
@@ -236,6 +237,7 @@ private:
 	static HashMap<int, String> thread_waiting_on;
 	static LocalVector<int> yielders;
 	static bool cleaning_tasks;
+	static uint32_t pool_runs_pending; // Load tasks handed to the WorkerThreadPool that have not returned yet.
 
 	static HashMap<String, LoadToken *> user_load_tokens;
 
