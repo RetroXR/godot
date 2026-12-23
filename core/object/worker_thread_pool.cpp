@@ -59,6 +59,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 	int pool_thread_index = thread_ids[Thread::get_caller_id()];
 	ThreadData &curr_thread = threads[pool_thread_index];
 	Task *prev_task = nullptr; // In case this is recursively called.
+	bool prev_has_pump_task = false;
 
 	bool safe_for_nodes_backup = is_current_thread_safe_for_nodes();
 	CallQueue *call_queue_backup = MessageQueue::get_singleton() != MessageQueue::get_main_singleton() ? MessageQueue::get_singleton() : nullptr;
@@ -78,7 +79,9 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		p_task->pool_thread_index = pool_thread_index;
 		prev_task = curr_thread.current_task;
 		curr_thread.current_task = p_task;
-		curr_thread.has_pump_task = p_task->is_pump_task;
+		// RetroXR: a task run from inside the pump task's wait leaves the thread a pump thread, during it and after.
+		prev_has_pump_task = curr_thread.has_pump_task;
+		curr_thread.has_pump_task = p_task->is_pump_task || (prev_task && prev_has_pump_task);
 		if (p_task->pending_notify_yield_over) {
 			curr_thread.yield_is_over = true;
 		}
@@ -165,6 +168,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 #ifdef THREADS_ENABLED
 	{
 		curr_thread.current_task = prev_task;
+		curr_thread.has_pump_task = prev_task && prev_has_pump_task;
 		if (low_priority) {
 			low_priority_threads_used--;
 
@@ -356,6 +360,24 @@ bool WorkerThreadPool::_try_promote_low_priority_task() {
 	} else {
 		return false;
 	}
+}
+
+// RetroXR: takes this very task out of whichever queue holds it, for the caller to process. False if a thread has it.
+bool WorkerThreadPool::_take_queued_task(Task *p_task) {
+	if (!p_task->task_elem.in_list()) {
+		return false;
+	}
+	if (p_task->low_priority) {
+		for (const Task &task : low_priority_task_queue) {
+			if (&task == p_task) {
+				low_priority_task_queue.remove(&p_task->task_elem);
+				low_priority_threads_used++; // As if promoted; _process_task() gives it back.
+				return true;
+			}
+		}
+	}
+	task_queue.remove(&p_task->task_elem);
+	return true;
 }
 
 WorkerThreadPool::TaskID WorkerThreadPool::add_native_task(void (*p_func)(void *), void *p_userdata, bool p_high_priority, const String &p_description) {
@@ -560,9 +582,16 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 			// compiles that no worker was free to run: the room's restore hung for good, every thread asleep (a Quest
 			// 3, 2026-11-13, with lldb; 1 launch in ~8-11). It is a dedicated render thread; the other workers run
 			// the loads and, waiting collaboratively, the compiles.
-			if (p_caller_pool_thread->pool->task_queue.first() && !p_caller_pool_thread->has_pump_task) {
+			// The one task it does run is the one it waits for, if that is still queued: the other workers can all be
+			// inside loads that wait for each other and for the main thread, itself waiting for this one (a Quest 3 on
+			// v0.19.1, 2026-12-22: a canvas pipeline's compile that nobody was left to run).
+			if (p_caller_pool_thread->has_pump_task) {
+				if (p_task != ThreadData::YIELDING && !p_task->is_pump_task && _take_queued_task(p_task)) {
+					task_to_process = p_task;
+				}
+			} else if (p_caller_pool_thread->pool->task_queue.first()) {
 				task_to_process = task_queue.first()->self();
-				if ((p_task == ThreadData::YIELDING || p_caller_pool_thread->has_pump_task == true) && task_to_process->is_pump_task) {
+				if (p_task == ThreadData::YIELDING && task_to_process->is_pump_task) {
 					task_to_process = nullptr;
 					_notify_threads(p_caller_pool_thread, 1, 0);
 				} else {
