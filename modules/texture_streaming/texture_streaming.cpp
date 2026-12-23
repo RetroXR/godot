@@ -241,6 +241,9 @@ void TextureStreaming::register_project_settings() {
 	// Inactivity decay: time per mip level of decay in milliseconds.
 	// The first decay happens after one rate period. Set to 0 to disable decay.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/inactivity_decay_rate_ms", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 5000);
+
+	// Where the mip levels a material needs are worked out: in its shader, for each fragment, or from its meshes and distance.
+	GLOBAL_DEF("rendering/textures/streaming/estimate_on_cpu", false);
 }
 
 TextureStreaming::TextureStreaming() {
@@ -254,6 +257,7 @@ TextureStreaming::TextureStreaming() {
 	setting_budget_mb = GLOBAL_GET("rendering/textures/streaming/memory_budget_mb");
 	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
+	setting_estimate_on_cpu = GLOBAL_GET("rendering/textures/streaming/estimate_on_cpu");
 
 	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &TextureStreaming::_on_settings_changed));
 
@@ -280,6 +284,7 @@ void TextureStreaming::_on_settings_changed() {
 	setting_budget_mb = GLOBAL_GET("rendering/textures/streaming/memory_budget_mb");
 	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
+	setting_estimate_on_cpu = GLOBAL_GET("rendering/textures/streaming/estimate_on_cpu");
 }
 
 void TextureStreaming::_start_streaming() {
@@ -395,6 +400,16 @@ void TextureStreaming::_feedback_frame_done_callback_render_thread() {
 		return;
 	}
 
+	if (setting_estimate_on_cpu || !material_estimates.is_empty()) {
+		// The shaders that still report are read back below, and the levels are fitted once their answer is in.
+		command_queue.push_internal("_process_material_estimates", this, &TextureStreaming::_process_material_estimates, material_estimates, current_ticks, !shader_feedback_used);
+		material_estimates = Vector<MaterialEstimate>();
+		if (!shader_feedback_used) {
+			feedback_buffer_last_submit_ticks = current_ticks;
+			return;
+		}
+	}
+
 	if (current_feedback_buffer.is_null()) {
 		WARN_PRINT("TextureStreaming _feedback_frame_done_callback called with invalid feedback buffer RID.");
 		return;
@@ -415,6 +430,7 @@ void TextureStreaming::_feedback_frame_done_callback_render_thread() {
 
 	// Swap to the next buffer
 	current_feedback_buffer = next_buffer;
+	shader_feedback_used = false;
 }
 
 RID TextureStreaming::feedback_buffer_get_uniform_rid() {
@@ -474,11 +490,34 @@ uint32_t TextureStreaming::feedback_buffer_material_index(RID p_material) {
 		}
 
 		_buffer->rid_map[index] = p_material;
+		shader_feedback_used = true;
 
 		return index;
 	}
 
 	return UINT32_MAX;
+}
+
+// The other way for a material to be heard: the renderer knows how large the material's texture is on a mesh and how far
+// away that is, and no fragment has to write anything.
+void TextureStreaming::feedback_estimate(RID p_material, float p_footprint) {
+	ERR_NOT_ON_RENDER_THREAD;
+	MaterialInfo *info = material_info_owner.get_or_null(p_material);
+	if (!info) {
+		return;
+	}
+
+	if (info->estimate_index < uint32_t(material_estimates.size()) && material_estimates[info->estimate_index].material == p_material) {
+		if (p_footprint < material_estimates[info->estimate_index].footprint) {
+			material_estimates.write[info->estimate_index].footprint = p_footprint;
+		}
+	} else {
+		info->estimate_index = material_estimates.size();
+		MaterialEstimate estimate;
+		estimate.material = p_material;
+		estimate.footprint = p_footprint;
+		material_estimates.push_back(estimate);
+	}
 }
 
 void TextureStreaming::_feedback_handle_data(const PackedByteArray &p_array, RID p_buffer) {
@@ -495,6 +534,54 @@ void TextureStreaming::_feedback_handle_data(const PackedByteArray &p_array, RID
 
 	uint64_t current_ticks = OS::get_singleton()->get_ticks_msec();
 	command_queue.push_internal("_process_material_feedback_buffer", this, &TextureStreaming::_process_material_feedback_buffer, mb, current_ticks);
+}
+
+// Asks for the mip levels a material's textures need for this many UV units across a pixel. material_mutex must be held.
+void TextureStreaming::_material_request_footprint(const MaterialInfo &p_info, float p_footprint, uint64_t p_ticks_msec) {
+	const Vector<RID> &textures = p_info.textures;
+	for (RID texture_rid : textures) {
+		StreamingState *state = streaming_info_owner.get_or_null(texture_rid);
+
+		// If the texture has been deleted but the material hasn't updated the list of textures yet, skip it.
+		if (!state || state->removing.load(std::memory_order_relaxed)) {
+			continue;
+		}
+
+		// Determine required mip level based on smoothed UV length and texture size.
+		// For rectangular textures, use the smaller dimension to avoid undersampling.
+		float min_dim = MIN(float(state->width), float(state->height));
+		float texel_coverage = p_footprint * min_dim;
+
+		// Guard against invalid values that would cause undefined behavior in log2.
+		// If texel_coverage is <= 0, request highest quality (mip 0).
+		int required_mip = (texel_coverage > 0.0f) ? int(Math::floor(Math::log2(texel_coverage))) : 0;
+
+		// Clamp to valid mip range for this texture.
+		uint8_t clamped_mip = uint8_t(CLAMP(required_mip, 0, int(state->get_mip_count()) - 1));
+
+		// Update feedback if this is a better (lower) mip level than previously recorded
+		// Lower mip = higher quality needed
+		if (clamped_mip < state->feedback_mip) {
+			state->requested_tick_msec = p_ticks_msec;
+			state->feedback_mip = clamped_mip;
+		}
+	}
+}
+
+void TextureStreaming::_process_material_estimates(const Vector<MaterialEstimate> &p_estimates, uint64_t p_ticks_msec, bool p_fit) {
+	{
+		MutexLock lock(material_mutex);
+		for (const MaterialEstimate &estimate : p_estimates) {
+			const MaterialInfo *info = material_info_owner.get_or_null(estimate.material);
+			if (info) {
+				_material_request_footprint(*info, estimate.footprint, p_ticks_msec);
+			}
+		}
+	}
+
+	if (p_fit) {
+		_feedback_buffer_process(p_ticks_msec);
+	}
 }
 
 void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer *p_mb, uint64_t p_ticks_msec) {
@@ -524,34 +611,7 @@ void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer 
 				continue;
 			}
 
-			const Vector<RID> &textures = info->textures;
-			for (RID texture_rid : textures) {
-				StreamingState *state = streaming_info_owner.get_or_null(texture_rid);
-
-				// If the texture has been deleted but the material hasn't updated the list of textures yet, skip it.
-				if (!state || state->removing.load(std::memory_order_relaxed)) {
-					continue;
-				}
-
-				// Determine required mip level based on smoothed UV length and texture size.
-				// For rectangular textures, use the smaller dimension to avoid undersampling.
-				float min_dim = MIN(float(state->width), float(state->height));
-				float texel_coverage = min_uv_len * min_dim;
-
-				// Guard against invalid values that would cause undefined behavior in log2.
-				// If texel_coverage is <= 0, request highest quality (mip 0).
-				int required_mip = (texel_coverage > 0.0f) ? int(Math::floor(Math::log2(texel_coverage))) : 0;
-
-				// Clamp to valid mip range for this texture.
-				uint8_t clamped_mip = uint8_t(CLAMP(required_mip, 0, int(state->get_mip_count()) - 1));
-
-				// Update feedback if this is a better (lower) mip level than previously recorded
-				// Lower mip = higher quality needed
-				if (clamped_mip < state->feedback_mip) {
-					state->requested_tick_msec = p_ticks_msec;
-					state->feedback_mip = clamped_mip;
-				}
-			}
+			_material_request_footprint(*info, min_uv_len, p_ticks_msec);
 		}
 	}
 

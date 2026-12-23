@@ -410,8 +410,17 @@ private:
 
 	struct MaterialInfo {
 		Vector<RID> textures;
+		uint32_t estimate_index = UINT32_MAX; // Render thread only: its place in material_estimates, if it has one.
 	};
 	RID_IndexedOwner<MaterialInfo> material_info_owner;
+
+	// The UV footprints worked out on the CPU since the last submission, one for each material. Render thread only.
+	struct MaterialEstimate {
+		RID material;
+		float footprint = 0.0f; // UV units across a pixel, the smallest of all the surfaces that show the material.
+	};
+	Vector<MaterialEstimate> material_estimates;
+	bool shader_feedback_used = false; // Whether a material was drawn whose shader writes to the current feedback buffer.
 
 	// Settings
 	bool setting_streaming_is_enabled = true;
@@ -421,6 +430,7 @@ private:
 	uint8_t setting_max_lod = 3; // Worst quality mip level - 3 ≈ 128px for 8K texture
 	uint32_t setting_max_ops_per_second = 500; // 60 fps would be ~8 ops/frame
 	uint64_t setting_inactivity_decay_rate_ms = 5000; // Time per mip level of decay (ms)
+	bool setting_estimate_on_cpu = false;
 	uint32_t setting_budget_mb_override = UINT32_MAX;
 	uint8_t setting_min_lod_override = UINT8_MAX;
 	uint8_t setting_max_lod_override = UINT8_MAX;
@@ -605,6 +615,8 @@ private:
 	void _texture_remove_impl(CompletionVoid *p_completion, RID p_rid);
 
 	void _process_material_feedback_buffer(MaterialFeedbackBuffer *p_mb, uint64_t p_ticks_msec);
+	void _process_material_estimates(const Vector<MaterialEstimate> &p_estimates, uint64_t p_ticks_msec, bool p_fit);
+	void _material_request_footprint(const MaterialInfo &p_info, float p_footprint, uint64_t p_ticks_msec);
 
 	void _render_thread_specific_initialization();
 
@@ -626,6 +638,8 @@ public:
 
 	// Feedback Buffer API
 	uint32_t feedback_buffer_material_index(RID p_material);
+	bool is_estimating() const { return setting_estimate_on_cpu && initialized.load(std::memory_order_relaxed); }
+	void feedback_estimate(RID p_material, float p_footprint);
 	RID feedback_buffer_get_uniform_rid();
 
 	// Texture API - safe from any thread

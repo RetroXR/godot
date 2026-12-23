@@ -33,6 +33,7 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
+#include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For texture_streaming.
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/shaders/skeleton.glsl.gen.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -136,6 +137,9 @@ private:
 
 			Vector4 uv_scale;
 
+			// UV units per meter where the UVs lie most thinly, in mesh space. Negative when it is not known.
+			float uv_density = -1.0;
+
 			RID blend_shape_buffer;
 			uint32_t blend_shape_buffer_size = 0;
 
@@ -213,6 +217,9 @@ private:
 	RD::VertexFormatID _mesh_surface_generate_vertex_format(uint64_t p_surface_format, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, uint32_t &r_position_stride);
 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis = nullptr, uint32_t p_current_buffer = 0, uint32_t p_previous_buffer = 0);
 	void _mesh_surface_clear(Mesh *p_mesh, int p_surface);
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	static float _surface_compute_uv_density(const RenderingServerTypes::SurfaceData &p_surface);
+#endif
 
 	void _mesh_instance_clear(MeshInstance *mi);
 	void _mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint32_t p_surface);
@@ -476,6 +483,10 @@ public:
 	_FORCE_INLINE_ uint64_t mesh_surface_get_format(void *p_surface) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->format;
+	}
+
+	_FORCE_INLINE_ float mesh_surface_get_uv_density(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->uv_density;
 	}
 
 	_FORCE_INLINE_ Vector4 mesh_surface_get_uv_scale(void *p_surface) {

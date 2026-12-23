@@ -2307,7 +2307,7 @@ void RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint
 
 		uint32_t material_feedback_index = UINT32_MAX;
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
-		if (surface->material->material_feedback_rid.is_valid()) {
+		if (surface->material->material_feedback_rid.is_valid() && !surface->streaming_estimated) {
 			material_feedback_index = TextureStreaming::get_singleton()->feedback_buffer_material_index(surface->material->material_feedback_rid);
 		}
 #endif
@@ -2360,6 +2360,18 @@ void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const 
 			render_list[RENDER_LIST_ALPHA].clear(); //opaque fills alpha too
 		}
 	}
+
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	// The size of a pixel one meter away, for estimating which mip levels streamed textures need. 0 is do not estimate.
+	float streaming_pixel_size = 0.0;
+	const bool streaming_pass = p_render_list == RENDER_LIST_OPAQUE && p_pass_mode == PASS_MODE_COLOR && p_render_data->render_buffers.is_valid() && p_render_data->reflection_probe.is_null();
+	if (streaming_pass && TextureStreaming::get_singleton()->is_estimating()) {
+		// A view's own projection: the combined one of several views is wider than what any of them shows.
+		const Projection &projection = p_render_data->scene_data->view_projection[0];
+		const Size2i size = p_render_data->render_buffers->get_internal_size();
+		streaming_pixel_size = MIN(2.0 / (Math::abs(projection.columns[0][0]) * size.x), 2.0 / (Math::abs(projection.columns[1][1]) * size.y));
+	}
+#endif
 
 	//fill list
 
@@ -2449,6 +2461,22 @@ void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const 
 		while (surf) {
 			surf->sort.uses_lightmap = 0;
 			surf->sort.uses_lightmap_specular = 0;
+
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+			if (streaming_pass) {
+				surf->streaming_estimated = false;
+				// The instances of a multimesh have scales of their own, which are not known here.
+				if (streaming_pixel_size > 0.0 && inst->data->base_type == RSE::INSTANCE_MESH && surf->material->material_feedback_rid.is_valid() && surf->material->streaming_uv_scale > 0.0) {
+					const float uv_density = mesh_storage->mesh_surface_get_uv_density(surf->surface);
+					if (uv_density >= 0.0) {
+						// UV units across a pixel, on the nearest part of the instance and seen face on.
+						const float uv_per_meter = uv_density * surf->material->streaming_uv_scale / MAX(inst->lod_model_scale, (float)CMP_EPSILON);
+						TextureStreaming::get_singleton()->feedback_estimate(surf->material->material_feedback_rid, uv_per_meter * lod_distance * streaming_pixel_size);
+						surf->streaming_estimated = true;
+					}
+				}
+			}
+#endif
 
 			// LOD
 
@@ -2628,7 +2656,7 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 		pipeline_specialization.multimesh_format_2d = bool(inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D);
 		pipeline_specialization.multimesh_has_color = bool(inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR);
 		pipeline_specialization.multimesh_has_custom_data = bool(inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA);
-		pipeline_specialization.material_feedback = p_params->use_material_feedback && surf->material->material_feedback_rid.is_valid();
+		pipeline_specialization.material_feedback = p_params->use_material_feedback && surf->material->material_feedback_rid.is_valid() && !surf->streaming_estimated;
 
 		SceneState::PushConstant push_constant;
 		push_constant.base_index = i + p_params->element_offset;

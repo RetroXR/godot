@@ -30,6 +30,7 @@
 
 #include "mesh_storage.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -260,6 +261,122 @@ void MeshStorage::mesh_set_blend_shape_count(RID p_mesh, int p_blend_shape_count
 }
 
 /// Returns stride
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+// Texture streaming can work out the mip level a surface needs from this and its distance, with no help from the GPU.
+// Returns the density that all but a tenth of the surface's area reaches, so that a few stretched triangles do not
+// decide it, or a negative number for a surface it cannot be told for.
+float MeshStorage::_surface_compute_uv_density(const RenderingServerTypes::SurfaceData &p_surface) {
+	const uint64_t format = p_surface.format;
+	if (p_surface.primitive != RSE::PRIMITIVE_TRIANGLES || !(format & RSE::ARRAY_FORMAT_VERTEX) || !(format & RSE::ARRAY_FORMAT_TEX_UV) || (format & RSE::ARRAY_FLAG_USE_2D_VERTICES) || p_surface.vertex_data.is_empty() || p_surface.attribute_data.is_empty()) {
+		return -1.0f;
+	}
+
+	const uint32_t element_count = p_surface.index_count > 0 ? p_surface.index_count : p_surface.vertex_count;
+	const uint32_t triangle_count = element_count / 3;
+	if (triangle_count == 0) {
+		return -1.0f;
+	}
+
+	uint32_t offsets[RSE::ARRAY_MAX];
+	uint32_t vertex_stride = 0;
+	uint32_t normal_stride = 0;
+	uint32_t attribute_stride = 0;
+	uint32_t skin_stride = 0;
+	RS::get_singleton()->mesh_surface_make_offsets_from_format(format, p_surface.vertex_count, p_surface.index_count, offsets, vertex_stride, normal_stride, attribute_stride, skin_stride);
+
+	const uint8_t *vertices = p_surface.vertex_data.ptr() + offsets[RSE::ARRAY_VERTEX];
+	const uint8_t *uvs = p_surface.attribute_data.ptr() + offsets[RSE::ARRAY_TEX_UV];
+	const uint8_t *indices = p_surface.index_count > 0 ? p_surface.index_data.ptr() : nullptr;
+	const bool index_16 = p_surface.vertex_count <= 65536;
+	const bool compressed = format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+
+	const Vector3 position_scale = p_surface.aabb.size / 65535.0;
+	Vector2 uv_scale = Vector2(1.0, 1.0) / 65535.0;
+	if (!p_surface.uv_scale.is_zero_approx()) {
+		uv_scale *= Vector2(p_surface.uv_scale.x, p_surface.uv_scale.y);
+	}
+
+	// Area for each half octave of density. The first bucket also holds what has no density: a triangle that covers no
+	// UVs shows a single texel and is sampled at full resolution.
+	constexpr int BUCKETS = 64;
+	constexpr float BUCKETS_PER_OCTAVE = 2.0f;
+	constexpr float MIN_LOG2 = -12.0f;
+	float area_in_bucket[BUCKETS] = {};
+	float total_area = 0.0f;
+
+	// A thousand triangles tell it as well as a million do.
+	constexpr uint32_t MAX_SAMPLES = 1024;
+	const uint32_t step = MAX(1u, triangle_count / MAX_SAMPLES);
+
+	for (uint32_t i = 0; i < triangle_count; i += step) {
+		Vector3 position[3];
+		Vector2 uv[3];
+		for (uint32_t j = 0; j < 3; j++) {
+			uint32_t index = i * 3 + j;
+			if (indices) {
+				index = index_16 ? reinterpret_cast<const uint16_t *>(indices)[index] : reinterpret_cast<const uint32_t *>(indices)[index];
+			}
+			if (unlikely(index >= p_surface.vertex_count)) {
+				return -1.0f;
+			}
+			if (compressed) {
+				const uint16_t *v = reinterpret_cast<const uint16_t *>(vertices + index * vertex_stride);
+				position[j] = Vector3(v[0], v[1], v[2]) * position_scale;
+				const uint16_t *t = reinterpret_cast<const uint16_t *>(uvs + index * attribute_stride);
+				uv[j] = Vector2(t[0], t[1]) * uv_scale;
+			} else {
+				const float *v = reinterpret_cast<const float *>(vertices + index * vertex_stride);
+				position[j] = Vector3(v[0], v[1], v[2]);
+				const float *t = reinterpret_cast<const float *>(uvs + index * attribute_stride);
+				uv[j] = Vector2(t[0], t[1]);
+			}
+		}
+
+		const Vector3 edge_1 = position[1] - position[0];
+		const Vector3 edge_2 = position[2] - position[0];
+		const float length_1 = edge_1.length();
+		const float double_area = edge_1.cross(edge_2).length();
+		if (length_1 <= 0.0f || double_area <= 0.0f) {
+			continue;
+		}
+
+		// How the UVs change along two perpendicular directions in the triangle's plane.
+		const Vector2 uv_x = (uv[1] - uv[0]) / length_1;
+		const Vector2 uv_y = ((uv[2] - uv[0]) - uv_x * (edge_1.dot(edge_2) / length_1)) * (length_1 / double_area);
+
+		// The squared densities along the directions they change least and most in. The least decides, as far as
+		// anisotropic filtering goes: the same rule as streaming_footprint_sq() in scene_forward_streaming_inc.glsl.
+		const float xx = uv_x.length_squared();
+		const float yy = uv_y.length_squared();
+		const float xy = uv_x.dot(uv_y);
+		const float root = Math::sqrt((xx - yy) * (xx - yy) + 4.0f * xy * xy);
+		const float least = 0.5f * (xx + yy - root);
+		const float most = 0.5f * (xx + yy + root);
+		const float density_sq = MAX(least, most / (16.0f * 16.0f));
+
+		int bucket = 0;
+		if (density_sq > 0.0f && Math::is_finite(density_sq)) {
+			bucket = CLAMP(int(Math::floor((0.5f * Math::log2(density_sq) - MIN_LOG2) * BUCKETS_PER_OCTAVE)), 0, BUCKETS - 1);
+		}
+		area_in_bucket[bucket] += double_area;
+		total_area += double_area;
+	}
+
+	if (total_area <= 0.0f) {
+		return -1.0f;
+	}
+
+	float area = 0.0f;
+	for (int i = 0; i < BUCKETS; i++) {
+		area += area_in_bucket[i];
+		if (area >= total_area * 0.1f) {
+			return i == 0 ? 0.0f : Math::pow(2.0f, MIN_LOG2 + float(i) / BUCKETS_PER_OCTAVE);
+		}
+	}
+	return -1.0f;
+}
+#endif // MODULE_TEXTURE_STREAMING_ENABLED
+
 void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) {
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL(mesh);
@@ -443,6 +560,12 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	s->mesh_to_skeleton_xform = p_surface.mesh_to_skeleton_xform;
 
 	s->uv_scale = new_surface.uv_scale;
+
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	if (GLOBAL_GET_CACHED(bool, "rendering/textures/streaming/enabled")) {
+		s->uv_density = _surface_compute_uv_density(new_surface);
+	}
+#endif
 
 	if (mesh->blend_shape_count > 0) {
 		s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(new_surface.blend_shape_data.size(), new_surface.blend_shape_data);

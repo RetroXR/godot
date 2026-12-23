@@ -277,6 +277,9 @@ public:
 		bool uses_normal_texture = false;
 		bool uses_screen_texture_mipmaps = false;
 		bool uses_time = false;
+		bool uses_uv = false;
+		bool writes_uv = false;
+		bool writes_streaming_lod = false;
 		bool uses_vertex_time = false;
 		bool uses_fragment_time = false;
 		bool writes_modelview_or_projection = false;
@@ -340,10 +343,15 @@ public:
 		uint32_t index = 0;
 		RID next_pass;
 		uint8_t priority;
+		// What the shader multiplies the mesh's UVs by. 0 when only the shader itself can tell how it samples.
+		float streaming_uv_scale = 0.0;
 		virtual void set_render_priority(int p_priority);
 		virtual void set_next_pass(RID p_pass);
 		virtual bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
 		virtual ~MaterialData();
+
+	private:
+		void _update_streaming_uv_scale(const HashMap<StringName, Variant> &p_parameters);
 	};
 
 	SelfList<ShaderData>::List shader_list;

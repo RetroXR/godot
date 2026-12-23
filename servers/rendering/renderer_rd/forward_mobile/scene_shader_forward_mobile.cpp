@@ -80,6 +80,9 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	uses_sss = false;
 	uses_transmittance = false;
 	uses_time = false;
+	uses_uv = false;
+	writes_uv = false;
+	writes_streaming_lod = false;
 	writes_modelview_or_projection = false;
 	uses_world_coordinates = false;
 	uses_particle_trails = false;
@@ -134,6 +137,7 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 
 	actions.usage_flag_pointers["DISCARD"] = &uses_discard;
 	actions.usage_flag_pointers["TIME"] = &uses_time;
+	actions.usage_flag_pointers["UV"] = &uses_uv;
 	actions.usage_flag_pointers["ROUGHNESS"] = &uses_roughness;
 	actions.usage_flag_pointers["NORMAL"] = &uses_normal;
 	actions.usage_flag_pointers["NORMAL_MAP"] = &uses_normal_map;
@@ -150,6 +154,8 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	actions.write_flag_pointers["MODELVIEW_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["PROJECTION_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["VERTEX"] = &uses_vertex;
+	actions.write_flag_pointers["UV"] = &writes_uv;
+	actions.write_flag_pointers["STREAMING_LOD"] = &writes_streaming_lod;
 	actions.write_flag_pointers["TANGENT"] = &writes_tangent;
 	actions.write_flag_pointers["BINORMAL"] = &writes_tangent;
 
@@ -543,7 +549,27 @@ void SceneShaderForwardMobile::MaterialData::set_next_pass(RID p_pass) {
 	next_pass = p_pass;
 }
 
+void SceneShaderForwardMobile::MaterialData::_update_streaming_uv_scale(const HashMap<StringName, Variant> &p_parameters) {
+	streaming_uv_scale = 0.0;
+	if (!shader_data->uses_uv || shader_data->writes_streaming_lod) {
+		return;
+	}
+	if (!shader_data->writes_uv) {
+		streaming_uv_scale = 1.0;
+		return;
+	}
+
+	// The shaders of BaseMaterial3D scale and offset the UVs, always by these names. A shader that writes them in any
+	// other way keeps reporting what it samples.
+	const Variant *uv1_scale = p_parameters.getptr(SNAME("uv1_scale"));
+	if (uv1_scale && uv1_scale->get_type() == Variant::VECTOR3 && shader_data->uniforms.has(SNAME("uv1_offset"))) {
+		const Vector3 scale = Vector3(*uv1_scale).abs();
+		streaming_uv_scale = MIN(scale.x, scale.y);
+	}
+}
+
 bool SceneShaderForwardMobile::MaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
+	_update_streaming_uv_scale(p_parameters);
 	if (shader_data->version.is_valid()) {
 		RID base_shader = SceneShaderForwardMobile::singleton->shader.version_get_shader(shader_data->version, (SceneShaderForwardMobile::singleton->use_fp16 ? SHADER_VERSION_MAX * 2 : 0));
 		MutexLock lock(SceneShaderForwardMobile::singleton_mutex);

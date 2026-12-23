@@ -545,6 +545,7 @@ protected:
 		RSE::PrimitiveType primitive = RSE::PRIMITIVE_MAX;
 		uint32_t flags = 0;
 		uint32_t surface_index = 0;
+		bool streaming_estimated = false; // The mip level it needs was worked out here, so its shader need not report it.
 
 		void *surface = nullptr;
 		RID material_uniform_set;
