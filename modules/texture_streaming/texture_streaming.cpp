@@ -241,9 +241,6 @@ void TextureStreaming::register_project_settings() {
 	// Inactivity decay: time per mip level of decay in milliseconds.
 	// The first decay happens after one rate period. Set to 0 to disable decay.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/inactivity_decay_rate_ms", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 5000);
-
-	// A material in view writes shader feedback in one feedback window (about 30 ms) of this many.
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/feedback_interval", PROPERTY_HINT_RANGE, "1,32,1"), 8);
 }
 
 TextureStreaming::TextureStreaming() {
@@ -257,7 +254,6 @@ TextureStreaming::TextureStreaming() {
 	setting_budget_mb = GLOBAL_GET("rendering/textures/streaming/memory_budget_mb");
 	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
-	setting_feedback_interval = GLOBAL_GET("rendering/textures/streaming/feedback_interval");
 
 	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &TextureStreaming::_on_settings_changed));
 
@@ -284,7 +280,6 @@ void TextureStreaming::_on_settings_changed() {
 	setting_budget_mb = GLOBAL_GET("rendering/textures/streaming/memory_budget_mb");
 	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
-	setting_feedback_interval = GLOBAL_GET("rendering/textures/streaming/feedback_interval");
 }
 
 void TextureStreaming::_start_streaming() {
@@ -420,7 +415,6 @@ void TextureStreaming::_feedback_frame_done_callback_render_thread() {
 
 	// Swap to the next buffer
 	current_feedback_buffer = next_buffer;
-	feedback_window++;
 }
 
 RID TextureStreaming::feedback_buffer_get_uniform_rid() {
@@ -485,25 +479,6 @@ uint32_t TextureStreaming::feedback_buffer_material_index(RID p_material) {
 	}
 
 	return UINT32_MAX;
-}
-
-// Writing feedback costs a storage buffer atomic in every fragment, several times the price of the texture read it
-// reports on (measured on an Adreno 740), so the materials in view take turns. One that was not drawn in the window
-// before writes at once: what comes into view sharpens as soon as it would with every material writing.
-bool TextureStreaming::feedback_is_wanted(RID p_material) {
-	ERR_NOT_ON_RENDER_THREAD_V(false);
-	MaterialInfo *info = material_info_owner.get_or_null(p_material);
-	if (!info) {
-		return false;
-	}
-
-	if (info->feedback_window != feedback_window) {
-		const bool came_into_view = info->feedback_window + 1 != feedback_window;
-		const uint64_t turn = material_info_owner.get_index(p_material) + feedback_window;
-		info->feedback_wanted = came_into_view || turn % uint64_t(MAX(setting_feedback_interval, 1)) == 0;
-		info->feedback_window = feedback_window;
-	}
-	return info->feedback_wanted;
 }
 
 void TextureStreaming::_feedback_handle_data(const PackedByteArray &p_array, RID p_buffer) {

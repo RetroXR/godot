@@ -410,9 +410,6 @@ private:
 
 	struct MaterialInfo {
 		Vector<RID> textures;
-		// Render thread only: the last feedback window this material was drawn in, and whether it writes feedback then.
-		uint64_t feedback_window = 0;
-		bool feedback_wanted = false;
 	};
 	RID_IndexedOwner<MaterialInfo> material_info_owner;
 
@@ -424,7 +421,6 @@ private:
 	uint8_t setting_max_lod = 3; // Worst quality mip level - 3 ≈ 128px for 8K texture
 	uint32_t setting_max_ops_per_second = 500; // 60 fps would be ~8 ops/frame
 	uint64_t setting_inactivity_decay_rate_ms = 5000; // Time per mip level of decay (ms)
-	int32_t setting_feedback_interval = 8; // A material in view writes feedback in one window of this many.
 	uint32_t setting_budget_mb_override = UINT32_MAX;
 	uint8_t setting_min_lod_override = UINT8_MAX;
 	uint8_t setting_max_lod_override = UINT8_MAX;
@@ -442,7 +438,6 @@ private:
 	// Feedback buffer processing
 	Thread feedback_buffer_thread;
 	uint64_t feedback_buffer_last_submit_ticks = 0;
-	uint64_t feedback_window = 2; // Counts submitted feedback buffers. Starts past a new material's 0, so it counts as just come into view.
 
 	// Budget fitting candidate structure.
 	// Tracks each texture's constraints, target mip level, and priority metrics.
@@ -631,7 +626,6 @@ public:
 
 	// Feedback Buffer API
 	uint32_t feedback_buffer_material_index(RID p_material);
-	bool feedback_is_wanted(RID p_material);
 	RID feedback_buffer_get_uniform_rid();
 
 	// Texture API - safe from any thread
