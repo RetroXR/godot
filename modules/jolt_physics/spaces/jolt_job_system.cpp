@@ -41,6 +41,8 @@
 void JoltJobSystem::Job::_execute(void *p_user_data) {
 	Job *job = static_cast<Job *>(p_user_data);
 
+	tasks_waiting.fetch_sub(1, std::memory_order_relaxed);
+
 #ifdef DEBUG_ENABLED
 	const uint64_t time_start = Time::get_singleton()->get_ticks_usec();
 #endif
@@ -97,6 +99,17 @@ JoltJobSystem::Job *JoltJobSystem::Job::pop_completed() {
 }
 
 void JoltJobSystem::Job::queue() {
+	// Every job of a step belongs to its barrier, and the thread waiting on that barrier runs whichever of them no
+	// worker has begun. A task in the pool still holds its job after that, until a worker gets to it: with every worker
+	// inside a long task (shaders being compiled) the finished jobs of step after step piled up until there were none
+	// left to make, and the main thread slept in CreateJob until the compiles were over (up to 2.8 seconds at a time on
+	// a Quest 3). So once this many are waiting, the workers have no time to spare and the job is left to the barrier.
+	constexpr int MAX_TASKS_WAITING = JPH::cMaxPhysicsJobs / 8;
+	if (tasks_waiting.load(std::memory_order_relaxed) >= MAX_TASKS_WAITING) {
+		return;
+	}
+
+	tasks_waiting.fetch_add(1, std::memory_order_relaxed);
 	AddRef();
 
 	// Ideally we would use Jolt's actual job name here, but I'd rather not incur the overhead of a memory allocation or

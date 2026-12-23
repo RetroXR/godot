@@ -48,6 +48,9 @@ class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 		const char *name = nullptr;
 #endif
 
+		// Tasks handed to the worker pool that no worker has begun yet.
+		inline static std::atomic<int> tasks_waiting = 0;
+
 		int64_t task_id = -1;
 
 		std::atomic<Job *> completed_next = nullptr;
