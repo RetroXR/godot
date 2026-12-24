@@ -300,6 +300,7 @@ private:
 	bool obtain_swapchain_formats();
 	bool create_main_swapchains(const Size2i &p_size);
 	void free_main_swapchains();
+	bool acquire_main_swapchains();
 	void destroy_session();
 
 	// action map

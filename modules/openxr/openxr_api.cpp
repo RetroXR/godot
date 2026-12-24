@@ -2814,6 +2814,21 @@ void OpenXRAPI::free_main_swapchains() {
 	render_state.render_region_maximum = Size2i();
 }
 
+bool OpenXRAPI::acquire_main_swapchains() {
+	// Must be called from rendering thread!
+	ERR_NOT_ON_RENDER_THREAD_V(false);
+
+	for (int i = 0; i < OPENXR_SWAPCHAIN_MAX; i++) {
+		if (!render_state.main_swapchains[i].is_image_acquired() && render_state.main_swapchains[i].get_swapchain() != XR_NULL_HANDLE) {
+			if (!render_state.main_swapchains[i].acquire(render_state.should_render)) {
+				return false;
+			}
+		}
+	}
+
+	return true;
+}
+
 void OpenXRAPI::pre_render() {
 	ERR_FAIL_COND(session == XR_NULL_HANDLE);
 
@@ -2829,6 +2844,14 @@ void OpenXRAPI::pre_render() {
 
 	// We should get our frame no from the rendering server, but this will do.
 	begin_debug_label_region(String("Session Frame ") + String::num_uint64(++render_state.frame));
+
+	// Get our images before the frame starts. If the compositor is still using the next one, waiting for it
+	// inside the frame counts as time the frame took, so the runtime starts frames earlier, which makes the
+	// next wait longer: a session could stay two frames behind for good.
+	// Only if there was an XR viewport last frame, pre_draw_viewport() does this for the first one.
+	if (render_state.has_xr_viewport && render_state.should_render && render_state.view_pose_valid) {
+		acquire_main_swapchains();
+	}
 
 	// let's start our frame..
 	XrFrameBeginInfo frame_begin_info = {
@@ -2905,13 +2928,9 @@ bool OpenXRAPI::pre_draw_viewport(RID p_render_target) {
 	}
 	render_state.render_region_maximum = recommended_size;
 
-	// Acquire our images
-	for (int i = 0; i < OPENXR_SWAPCHAIN_MAX; i++) {
-		if (!render_state.main_swapchains[i].is_image_acquired() && render_state.main_swapchains[i].get_swapchain() != XR_NULL_HANDLE) {
-			if (!render_state.main_swapchains[i].acquire(render_state.should_render)) {
-				return false;
-			}
-		}
+	// Acquire our images, if pre_render() didn't already or if the swapchains are new.
+	if (!acquire_main_swapchains()) {
+		return false;
 	}
 
 	if (fov_ext && fov_ext->is_enabled() && fov_ext->get_foveation_level() > 0 && render_state.main_swapchains[OPENXR_SWAPCHAIN_COLOR].get_density_map().is_valid()) {
@@ -3028,6 +3047,11 @@ void OpenXRAPI::end_frame() {
 	if (render_state.should_render && render_state.view_pose_valid) {
 		if (!render_state.has_xr_viewport) {
 			print_line("OpenXR: No viewport was marked with use_xr, there is no rendered output!");
+
+			// Images acquired before the frame started were not drawn to, don't submit them.
+			for (int i = 0; i < OPENXR_SWAPCHAIN_MAX; i++) {
+				render_state.main_swapchains[i].release();
+			}
 		} else if (!render_state.main_swapchains[OPENXR_SWAPCHAIN_COLOR].is_image_acquired()) {
 			print_line("OpenXR: No swapchain could be acquired to render to!");
 		}
