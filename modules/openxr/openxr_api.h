@@ -72,7 +72,7 @@ public:
 		_FORCE_INLINE_ XrSwapchain get_swapchain() const { return swapchain; }
 		_FORCE_INLINE_ bool is_image_acquired() const { return image_acquired; }
 
-		bool create(XrSwapchainCreateFlags p_create_flags, XrSwapchainUsageFlags p_usage_flags, int64_t p_swapchain_format, uint32_t p_width, uint32_t p_height, uint32_t p_sample_count, uint32_t p_array_size, bool p_next_extensions = false);
+		bool create(XrSwapchainCreateFlags p_create_flags, XrSwapchainUsageFlags p_usage_flags, int64_t p_swapchain_format, uint32_t p_width, uint32_t p_height, uint32_t p_sample_count, uint32_t p_array_size, bool p_next_extensions = false, uint32_t p_mipmap_count = 1);
 		void queue_free();
 		static void free_queued();
 		void free();
@@ -80,6 +80,7 @@ public:
 		bool acquire(bool &r_should_render);
 		bool release();
 		RID get_image();
+		void generate_mipmaps();
 		RID get_density_map();
 	};
 

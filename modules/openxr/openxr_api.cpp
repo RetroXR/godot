@@ -89,7 +89,7 @@
 
 Vector<OpenXRAPI::OpenXRSwapChainInfo> OpenXRAPI::OpenXRSwapChainInfo::free_queue;
 
-bool OpenXRAPI::OpenXRSwapChainInfo::create(XrSwapchainCreateFlags p_create_flags, XrSwapchainUsageFlags p_usage_flags, int64_t p_swapchain_format, uint32_t p_width, uint32_t p_height, uint32_t p_sample_count, uint32_t p_array_size, bool p_use_next_extensions) {
+bool OpenXRAPI::OpenXRSwapChainInfo::create(XrSwapchainCreateFlags p_create_flags, XrSwapchainUsageFlags p_usage_flags, int64_t p_swapchain_format, uint32_t p_width, uint32_t p_height, uint32_t p_sample_count, uint32_t p_array_size, bool p_use_next_extensions, uint32_t p_mipmap_count) {
 	OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
 	ERR_FAIL_NULL_V(openxr_api, false);
 
@@ -125,7 +125,7 @@ bool OpenXRAPI::OpenXRSwapChainInfo::create(XrSwapchainCreateFlags p_create_flag
 		p_height, // height
 		1, // faceCount
 		p_array_size, // arraySize
-		1 // mipCount
+		p_mipmap_count // mipCount
 	};
 
 	XrSwapchain new_swapchain;
@@ -135,7 +135,7 @@ bool OpenXRAPI::OpenXRSwapChainInfo::create(XrSwapchainCreateFlags p_create_flag
 		return false;
 	}
 
-	if (!xr_graphics_extension->get_swapchain_image_data(new_swapchain, p_swapchain_format, p_width, p_height, p_sample_count, p_array_size, &swapchain_graphics_data)) {
+	if (!xr_graphics_extension->get_swapchain_image_data(new_swapchain, p_swapchain_format, p_width, p_height, p_sample_count, p_array_size, p_mipmap_count, &swapchain_graphics_data)) {
 		openxr_api->xrDestroySwapchain(new_swapchain);
 		return false;
 	}
@@ -274,6 +274,14 @@ bool OpenXRAPI::OpenXRSwapChainInfo::release() {
 	}
 
 	return true;
+}
+
+void OpenXRAPI::OpenXRSwapChainInfo::generate_mipmaps() {
+	OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
+
+	if (image_acquired && openxr_api && openxr_api->get_graphics_extension()) {
+		openxr_api->get_graphics_extension()->generate_swapchain_mipmaps(swapchain_graphics_data, image_index);
+	}
 }
 
 RID OpenXRAPI::OpenXRSwapChainInfo::get_image() {

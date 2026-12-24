@@ -120,6 +120,7 @@ public:
 	virtual void on_session_created(const XrSession p_session) override;
 	virtual void on_session_destroyed() override;
 	virtual void on_pre_render() override;
+	virtual void on_post_draw_viewport(RID p_render_target) override;
 
 	virtual int get_composition_layer_count() override;
 	virtual XrCompositionLayerBaseHeader *get_composition_layer(int p_index) override;
@@ -149,6 +150,7 @@ public:
 	OPENXR_LAYER_FUNC1_DECL(set_alpha_blend, bool);
 	OPENXR_LAYER_FUNC1_DECL(set_transform, const Transform3D &);
 	OPENXR_LAYER_FUNC1_DECL(set_protected_content, bool);
+	OPENXR_LAYER_FUNC1_DECL(set_mipmap_count, int);
 	OPENXR_LAYER_FUNC1_DECL(set_extension_property_values, Dictionary);
 
 	OPENXR_LAYER_FUNC1_DECL(set_min_filter, Filter);
@@ -221,6 +223,8 @@ private:
 			OpenXRAPI::OpenXRSwapChainInfo swapchain_info;
 			bool static_image = false;
 			bool swapchain_protected_content = false;
+			int swapchain_mipmap_count = 1;
+			bool mipmaps_are_dirty = false;
 		} subviewport;
 
 #ifdef ANDROID_ENABLED
@@ -235,7 +239,13 @@ private:
 
 		bool use_android_surface = false;
 		bool protected_content = false;
+		int mipmap_count = 1;
 		Size2i swapchain_size;
+
+		// In the scene's units, made meters each frame: the world scale can change at any time.
+		Vector3 position;
+		Size2 quad_size = Size2(1.0, 1.0);
+		float radius = 1.0;
 
 		SwapchainState swapchain_state;
 		bool swapchain_state_is_dirty = false;
@@ -246,6 +256,7 @@ private:
 		void set_sort_order(int p_sort_order) { sort_order = p_sort_order; }
 		void set_alpha_blend(bool p_alpha_blend);
 		void set_protected_content(bool p_protected_content) { protected_content = p_protected_content; }
+		void set_mipmap_count(int p_mipmap_count) { mipmap_count = p_mipmap_count; }
 		void set_transform(const Transform3D &p_transform);
 		void set_extension_property_values(const Dictionary &p_extension_property_values);
 
@@ -276,10 +287,12 @@ private:
 
 		Ref<JavaObject> get_android_surface();
 		void on_pre_render();
+		void generate_mipmaps();
 		XrCompositionLayerBaseHeader *get_composition_layer();
 		void free();
 
 	private:
+		void apply_world_scale();
 		void update_swapchain_state();
 		void update_swapchain_sub_image(XrSwapchainSubImage &r_subimage);
 		bool update_and_acquire_swapchain(bool p_static_image);

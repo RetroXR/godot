@@ -34,6 +34,7 @@
 #include "../openxr_fb_foveation_extension.h"
 
 #include "core/string/print_string.h"
+#include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -272,7 +273,7 @@ void OpenXRVulkanExtension::get_usable_depth_formats(Vector<int64_t> &p_usable_s
 	p_usable_swap_chains.push_back(VK_FORMAT_D32_SFLOAT);
 }
 
-bool OpenXRVulkanExtension::get_swapchain_image_data(XrSwapchain p_swapchain, int64_t p_swapchain_format, uint32_t p_width, uint32_t p_height, uint32_t p_sample_count, uint32_t p_array_size, void **r_swapchain_graphics_data) {
+bool OpenXRVulkanExtension::get_swapchain_image_data(XrSwapchain p_swapchain, int64_t p_swapchain_format, uint32_t p_width, uint32_t p_height, uint32_t p_sample_count, uint32_t p_array_size, uint32_t p_mipmap_count, void **r_swapchain_graphics_data) {
 	LocalVector<XrSwapchainImageVulkanKHR> images;
 	LocalVector<XrSwapchainImageFoveationVulkanFB> density_images;
 
@@ -420,7 +421,31 @@ bool OpenXRVulkanExtension::get_swapchain_image_data(XrSwapchain p_swapchain, in
 				p_height,
 				1,
 				p_array_size,
-				1);
+				p_mipmap_count);
+
+		if (p_mipmap_count > 1) {
+			// Averaging must happen in linear light, so the levels are read and written through sRGB views.
+			RD::TextureView linear_view;
+			if (format == RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM) {
+				linear_view.format_override = RenderingDevice::DATA_FORMAT_R8G8B8A8_SRGB;
+			}
+
+			LocalVector<SwapchainGraphicsData::Mipmap> mipmaps;
+			for (uint32_t level = 0; level < p_mipmap_count; level++) {
+				SwapchainGraphicsData::Mipmap mipmap;
+				mipmap.size = Size2i(MAX(p_width >> level, 1u), MAX(p_height >> level, 1u));
+				mipmap.texture = rendering_device->texture_create_shared_from_slice(linear_view, image_rid, 0, level);
+				if (level > 0) {
+					mipmap.framebuffer = rendering_device->framebuffer_create(Vector<RID>({ mipmap.texture }));
+				}
+				mipmaps.push_back(mipmap);
+			}
+			data->mipmaps.push_back(mipmaps);
+			data->mipmapped_rids.push_back(image_rid);
+
+			// What we render into is the largest level alone.
+			image_rid = rendering_device->texture_create_shared_from_slice(RD::TextureView(), image_rid, 0, 0);
+		}
 
 		texture_rids.push_back(image_rid);
 
@@ -478,6 +503,29 @@ RID OpenXRVulkanExtension::get_density_map(void *p_swapchain_graphics_data, int 
 	return data->density_map_rids[p_image_index];
 }
 
+void OpenXRVulkanExtension::generate_swapchain_mipmaps(void *p_swapchain_graphics_data, int p_image_index) {
+	SwapchainGraphicsData *data = (SwapchainGraphicsData *)p_swapchain_graphics_data;
+	ERR_FAIL_NULL(data);
+	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_image_index, data->mipmaps.size());
+
+	RendererRD::CopyEffects *copy_effects = RendererRD::CopyEffects::get_singleton();
+	ERR_FAIL_NULL(copy_effects);
+
+	// One bilinear sample between four pixels of the level above is their average.
+	// Each level is written whole, so what it held is not loaded.
+	const LocalVector<SwapchainGraphicsData::Mipmap> &mipmaps = data->mipmaps[p_image_index];
+	for (uint32_t level = 1; level < mipmaps.size(); level++) {
+		copy_effects->copy_to_fb_rect(mipmaps[level - 1].texture, mipmaps[level].framebuffer, Rect2i(Point2i(), mipmaps[level].size), false, false, false, false, RID(), false, false, false, false, Rect2(), 1.0, true, RD::DRAW_IGNORE_COLOR_ALL);
+	}
+
+	// The runtime wants the image back as a color attachment, and the levels above were left ready for sampling.
+	RD::CallbackResource resource;
+	resource.rid = data->mipmapped_rids[p_image_index];
+	resource.type = RD::CALLBACK_RESOURCE_TYPE_TEXTURE;
+	resource.usage = RD::CALLBACK_RESOURCE_USAGE_ATTACHMENT_COLOR_READ_WRITE;
+	RD::get_singleton()->driver_callback_add([](RDD *p_driver, RDD::CommandBufferID p_command_buffer, void *p_userdata) {}, nullptr, resource);
+}
+
 void OpenXRVulkanExtension::cleanup_swapchain_graphics_data(void **p_swapchain_graphics_data) {
 	if (*p_swapchain_graphics_data == nullptr) {
 		return;
@@ -495,6 +543,20 @@ void OpenXRVulkanExtension::cleanup_swapchain_graphics_data(void **p_swapchain_g
 		rendering_device->free_rid(texture_rid);
 	}
 	data->texture_rids.clear();
+
+	for (const LocalVector<SwapchainGraphicsData::Mipmap> &mipmaps : data->mipmaps) {
+		for (const SwapchainGraphicsData::Mipmap &mipmap : mipmaps) {
+			if (mipmap.framebuffer.is_valid()) {
+				rendering_device->free_rid(mipmap.framebuffer);
+			}
+			rendering_device->free_rid(mipmap.texture);
+		}
+	}
+	data->mipmaps.clear();
+	for (const RID &mipmapped_rid : data->mipmapped_rids) {
+		rendering_device->free_rid(mipmapped_rid);
+	}
+	data->mipmapped_rids.clear();
 
 	for (int i = 0; i < data->density_map_rids.size(); i++) {
 		if (data->density_map_rids[i].is_valid()) {

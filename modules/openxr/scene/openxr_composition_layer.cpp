@@ -116,6 +116,9 @@ void OpenXRCompositionLayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_protected_content"), &OpenXRCompositionLayer::is_protected_content);
 	ClassDB::bind_method(D_METHOD("set_protected_content", "protected_content"), &OpenXRCompositionLayer::set_protected_content);
 
+	ClassDB::bind_method(D_METHOD("set_mipmap_count", "mipmap_count"), &OpenXRCompositionLayer::set_mipmap_count);
+	ClassDB::bind_method(D_METHOD("get_mipmap_count"), &OpenXRCompositionLayer::get_mipmap_count);
+
 	ClassDB::bind_method(D_METHOD("set_min_filter", "mode"), &OpenXRCompositionLayer::set_min_filter);
 	ClassDB::bind_method(D_METHOD("get_min_filter"), &OpenXRCompositionLayer::get_min_filter);
 
@@ -157,6 +160,7 @@ void OpenXRCompositionLayer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "layer_viewport", PROPERTY_HINT_NODE_TYPE, "SubViewport"), "set_layer_viewport", "get_layer_viewport");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_android_surface", PROPERTY_HINT_NONE, ""), "set_use_android_surface", "get_use_android_surface");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "protected_content", PROPERTY_HINT_NONE, ""), "set_protected_content", "is_protected_content");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "mipmap_count", PROPERTY_HINT_RANGE, "1,12,1"), "set_mipmap_count", "get_mipmap_count");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2I, "android_surface_size", PROPERTY_HINT_NONE, ""), "set_android_surface_size", "get_android_surface_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "sort_order", PROPERTY_HINT_NONE, ""), "set_sort_order", "get_sort_order");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "alpha_blend", PROPERTY_HINT_NONE, ""), "set_alpha_blend", "get_alpha_blend");
@@ -491,6 +495,21 @@ void OpenXRCompositionLayer::set_protected_content(bool p_protected_content) {
 
 bool OpenXRCompositionLayer::is_protected_content() const {
 	return protected_content;
+}
+
+void OpenXRCompositionLayer::set_mipmap_count(int p_mipmap_count) {
+	ERR_FAIL_COND(p_mipmap_count < 1);
+	if (mipmap_count == p_mipmap_count) {
+		return;
+	}
+	mipmap_count = p_mipmap_count;
+	if (composition_layer_extension) {
+		composition_layer_extension->composition_layer_set_mipmap_count(composition_layer, p_mipmap_count);
+	}
+}
+
+int OpenXRCompositionLayer::get_mipmap_count() const {
+	return mipmap_count;
 }
 
 void OpenXRCompositionLayer::set_min_filter(Filter p_mode) {

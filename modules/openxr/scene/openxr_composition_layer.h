@@ -97,6 +97,7 @@ private:
 	bool alpha_blend = false;
 	int sort_order = 1;
 	bool protected_content = false;
+	int mipmap_count = 1;
 	MeshInstance3D *fallback = nullptr;
 	bool should_update_fallback_mesh = false;
 	bool openxr_session_running = false;
@@ -180,6 +181,9 @@ public:
 
 	void set_protected_content(bool p_protected_content);
 	bool is_protected_content() const;
+
+	void set_mipmap_count(int p_mipmap_count);
+	int get_mipmap_count() const;
 
 	void set_min_filter(Filter p_mode);
 	Filter get_min_filter() const;

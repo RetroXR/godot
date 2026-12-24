@@ -53,6 +53,9 @@
 		<member name="layer_viewport" type="SubViewport" setter="set_layer_viewport" getter="get_layer_viewport">
 			The [SubViewport] to render on the composition layer.
 		</member>
+		<member name="mipmap_count" type="int" setter="set_mipmap_count" getter="get_mipmap_count" default="1">
+			How many sizes of the picture the headset gets: the picture itself, then copies each half the size of the one before. With [code]1[/code] there are none, and a layer shown at less than half its size shimmers as the head moves. A copy is made only when the [member layer_viewport] is drawn. Vulkan only.
+		</member>
 		<member name="protected_content" type="bool" setter="set_protected_content" getter="is_protected_content" default="false">
 			If enabled, the OpenXR swapchain will be created with the [code]XR_SWAPCHAIN_CREATE_PROTECTED_CONTENT_BIT[/code] flag, which will protect its contents from CPU access.
 			When used with an Android Surface, this may allow DRM content to be presented, and will only take effect when the Surface is first created; later changes to this property will have no effect.

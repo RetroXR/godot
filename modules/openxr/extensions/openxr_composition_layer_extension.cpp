@@ -73,6 +73,7 @@ OPENXR_LAYER_FUNC1_IMPL(set_sort_order, int);
 OPENXR_LAYER_FUNC1_IMPL(set_alpha_blend, bool);
 OPENXR_LAYER_FUNC1_IMPL(set_transform, const Transform3D &);
 OPENXR_LAYER_FUNC1_IMPL(set_protected_content, bool);
+OPENXR_LAYER_FUNC1_IMPL(set_mipmap_count, int);
 OPENXR_LAYER_FUNC1_IMPL(set_extension_property_values, Dictionary);
 
 OPENXR_LAYER_FUNC1_IMPL(set_min_filter, Filter);
@@ -150,6 +151,13 @@ void OpenXRCompositionLayerExtension::on_session_destroyed() {
 void OpenXRCompositionLayerExtension::on_pre_render() {
 	for (CompositionLayer *composition_layer : registered_composition_layers) {
 		composition_layer->on_pre_render();
+	}
+}
+
+void OpenXRCompositionLayerExtension::on_post_draw_viewport(RID p_render_target) {
+	// The layers' viewports have been drawn by now, and their images are not handed over before the frame ends.
+	for (CompositionLayer *composition_layer : registered_composition_layers) {
+		composition_layer->generate_mipmaps();
 	}
 }
 
@@ -363,8 +371,9 @@ void OpenXRCompositionLayerExtension::CompositionLayer::set_transform(const Tran
 
 	XrPosef pose = {
 		{ (float)quat.x, (float)quat.y, (float)quat.z, (float)quat.w },
-		{ (float)xf.origin.x, (float)xf.origin.y, (float)xf.origin.z }
+		{ 0.0, 0.0, 0.0 } // Set in apply_world_scale().
 	};
+	position = xf.origin;
 
 	switch (composition_layer.type) {
 		case XR_TYPE_COMPOSITION_LAYER_QUAD: {
@@ -491,12 +500,12 @@ void OpenXRCompositionLayerExtension::CompositionLayer::set_eye_visibility(EyeVi
 
 void OpenXRCompositionLayerExtension::CompositionLayer::set_quad_size(const Size2 &p_size) {
 	ERR_FAIL_COND(composition_layer.type != XR_TYPE_COMPOSITION_LAYER_QUAD);
-	composition_layer_quad.size = { (float)p_size.x, (float)p_size.y };
+	quad_size = p_size;
 }
 
 void OpenXRCompositionLayerExtension::CompositionLayer::set_cylinder_radius(float p_radius) {
 	ERR_FAIL_COND(composition_layer.type != XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR);
-	composition_layer_cylinder.radius = p_radius;
+	radius = p_radius;
 }
 
 void OpenXRCompositionLayerExtension::CompositionLayer::set_cylinder_aspect_ratio(float p_aspect_ratio) {
@@ -511,7 +520,7 @@ void OpenXRCompositionLayerExtension::CompositionLayer::set_cylinder_central_ang
 
 void OpenXRCompositionLayerExtension::CompositionLayer::set_equirect_radius(float p_radius) {
 	ERR_FAIL_COND(composition_layer.type != XR_TYPE_COMPOSITION_LAYER_EQUIRECT2_KHR);
-	composition_layer_equirect.radius = p_radius;
+	radius = p_radius;
 }
 
 void OpenXRCompositionLayerExtension::CompositionLayer::set_equirect_central_horizontal_angle(float p_angle) {
@@ -564,6 +573,7 @@ void OpenXRCompositionLayerExtension::CompositionLayer::on_pre_render() {
 				// Render to our XR swapchain image.
 				RID rt = rs->viewport_get_render_target(subviewport.viewport);
 				RSG::texture_storage->render_target_set_override(rt, get_current_swapchain_texture(), RID(), RID(), RID());
+				subviewport.mipmaps_are_dirty = subviewport.swapchain_mipmap_count > 1;
 			}
 		}
 	}
@@ -571,6 +581,33 @@ void OpenXRCompositionLayerExtension::CompositionLayer::on_pre_render() {
 	if (swapchain_state_is_dirty) {
 		update_swapchain_state();
 		swapchain_state_is_dirty = false;
+	}
+}
+
+// The runtime works in meters and the scene in units, which are the same only at a world scale of 1.
+void OpenXRCompositionLayerExtension::CompositionLayer::apply_world_scale() {
+	const double world_scale = XRServer::get_singleton()->get_world_scale();
+	const Vector3 meters = position / world_scale;
+	const XrVector3f xr_position = { (float)meters.x, (float)meters.y, (float)meters.z };
+
+	switch (composition_layer.type) {
+		case XR_TYPE_COMPOSITION_LAYER_QUAD: {
+			composition_layer_quad.pose.position = xr_position;
+			composition_layer_quad.size = { (float)(quad_size.x / world_scale), (float)(quad_size.y / world_scale) };
+		} break;
+
+		case XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR: {
+			composition_layer_cylinder.pose.position = xr_position;
+			composition_layer_cylinder.radius = radius / world_scale;
+		} break;
+
+		case XR_TYPE_COMPOSITION_LAYER_EQUIRECT2_KHR: {
+			composition_layer_equirect.pose.position = xr_position;
+			composition_layer_equirect.radius = radius / world_scale;
+		} break;
+
+		default: {
+		} break;
 	}
 }
 
@@ -616,6 +653,8 @@ XrCompositionLayerBaseHeader *OpenXRCompositionLayerExtension::CompositionLayer:
 		}
 	}
 
+	apply_world_scale();
+
 	// Update the layer struct for the swapchain.
 	switch (composition_layer.type) {
 		case XR_TYPE_COMPOSITION_LAYER_QUAD: {
@@ -660,6 +699,13 @@ void OpenXRCompositionLayerExtension::CompositionLayer::free() {
 	} else {
 		// This will reset the viewport and free the swapchain too.
 		set_viewport(RID(), Size2i());
+	}
+}
+
+void OpenXRCompositionLayerExtension::CompositionLayer::generate_mipmaps() {
+	if (subviewport.mipmaps_are_dirty) {
+		subviewport.mipmaps_are_dirty = false;
+		subviewport.swapchain_info.generate_mipmaps();
 	}
 }
 
@@ -722,10 +768,15 @@ bool OpenXRCompositionLayerExtension::CompositionLayer::update_and_acquire_swapc
 		return false;
 	}
 
+	int wanted_mipmap_count = 1;
+	if (mipmap_count > 1 && openxr_api->get_graphics_extension()->supports_swapchain_mipmaps()) {
+		wanted_mipmap_count = MIN(mipmap_count, Image::get_image_required_mipmaps(subviewport.viewport_size.width, subviewport.viewport_size.height, Image::FORMAT_RGBA8) + 1);
+	}
+
 	// See if our current swapchain is outdated.
 	if (subviewport.swapchain_info.get_swapchain() != XR_NULL_HANDLE) {
 		// If this swap chain, or the previous one, were static, then we can't reuse it.
-		if (swapchain_size == subviewport.viewport_size && !p_static_image && !subviewport.static_image && protected_content == subviewport.swapchain_protected_content) {
+		if (swapchain_size == subviewport.viewport_size && !p_static_image && !subviewport.static_image && protected_content == subviewport.swapchain_protected_content && wanted_mipmap_count == subviewport.swapchain_mipmap_count) {
 			// We're all good! Just acquire it.
 			// We can ignore should_render here, return will be false.
 			bool should_render = true;
@@ -746,7 +797,7 @@ bool OpenXRCompositionLayerExtension::CompositionLayer::update_and_acquire_swapc
 	if (protected_content) {
 		create_flags |= XR_SWAPCHAIN_CREATE_PROTECTED_CONTENT_BIT;
 	}
-	if (!subviewport.swapchain_info.create(create_flags, XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT, swapchain_format, subviewport.viewport_size.width, subviewport.viewport_size.height, sample_count, array_size)) {
+	if (!subviewport.swapchain_info.create(create_flags, XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT, swapchain_format, subviewport.viewport_size.width, subviewport.viewport_size.height, sample_count, array_size, false, wanted_mipmap_count)) {
 		swapchain_size = Size2i();
 		return false;
 	}
@@ -761,6 +812,7 @@ bool OpenXRCompositionLayerExtension::CompositionLayer::update_and_acquire_swapc
 	swapchain_size = subviewport.viewport_size;
 	subviewport.static_image = p_static_image;
 	subviewport.swapchain_protected_content = protected_content;
+	subviewport.swapchain_mipmap_count = wanted_mipmap_count;
 	return ret;
 }
 
