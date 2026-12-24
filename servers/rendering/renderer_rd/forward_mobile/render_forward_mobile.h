@@ -709,7 +709,7 @@ public:
 
 	struct GlobalPipelineData {
 		union {
-			uint32_t key;
+			uint64_t key;
 
 			struct {
 				uint32_t texture_samples : 3;
@@ -727,9 +727,21 @@ public:
 				uint32_t use_hdr_render_target : 1;
 				uint32_t use_ldr_render_target : 1;
 				uint32_t use_direct_pass : 1;
+				uint32_t use_direct_pass_multiview : 1;
+				// The same for a render target that draws into a texture the renderer did not make, such as an
+				// OpenXR swapchain. A framebuffer format includes the usage flags of its attachments, so
+				// pipelines made for the renderer's own render targets do not fit such a texture.
+				uint32_t use_override_direct_pass : 1;
+				uint32_t use_override_direct_pass_multiview : 1;
+				uint32_t use_override_subpass_post_pass : 1;
+				uint32_t use_override_subpass_post_pass_multiview : 1;
+				uint32_t override_target_has_srgb_view : 1;
+				uint32_t override_target_format : 16; // The last such texture's.
+				uint32_t override_target_usage : 16;
 			};
 		};
 	};
+	static_assert(sizeof(GlobalPipelineData) == sizeof(uint64_t), "The key must cover every field.");
 
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
@@ -738,6 +750,7 @@ public:
 
 	void _update_global_pipeline_data_requirements_from_project();
 	void _update_global_pipeline_data_requirements_from_light_storage();
+	void _update_global_pipeline_data_requirements_from_render_target(RID p_render_target, bool p_direct, bool p_direct_srgb, uint32_t p_view_count);
 	void _geometry_instance_add_surface_with_material(GeometryInstanceForwardMobile *ginstance, uint32_t p_surface, SceneShaderForwardMobile::MaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh);
 	void _geometry_instance_add_surface_with_material_chain(GeometryInstanceForwardMobile *ginstance, uint32_t p_surface, SceneShaderForwardMobile::MaterialData *p_material, RID p_mat_src, RID p_mesh);
 	void _geometry_instance_add_surface(GeometryInstanceForwardMobile *ginstance, uint32_t p_surface, RID p_material, RID p_mesh);
