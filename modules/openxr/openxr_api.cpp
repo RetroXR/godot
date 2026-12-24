@@ -2893,6 +2893,12 @@ bool OpenXRAPI::pre_draw_viewport(RID p_render_target) {
 	bool use_vrs_xr = (RSG::texture_storage->render_target_get_vrs_mode(p_render_target) == RSE::VIEWPORT_VRS_XR);
 
 	OpenXRFBFoveationExtension *fov_ext = OpenXRFBFoveationExtension::get_singleton();
+	// LOCAL PATCH (RetroXR): the runtime's density map covers the whole swapchain image, so get_density_map_texture()
+	// has none for a smaller region of it: the eyes would be drawn with no foveation at all, which costs more than the
+	// smaller size saves. With foveation on, a size that shrinks remakes the swapchain too.
+	if (use_vrs_xr && fov_ext && fov_ext->is_enabled() && recommended_size != render_state.main_swapchain_size) {
+		should_recreate_swapchain = true;
+	}
 	if (fov_ext) {
 		bool subsampled_images_enabled = fov_ext->is_foveation_with_subsampled_images_enabled() && use_vrs_xr;
 
