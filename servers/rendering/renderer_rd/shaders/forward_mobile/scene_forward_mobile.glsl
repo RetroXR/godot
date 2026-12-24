@@ -2456,27 +2456,26 @@ void main() {
 		// is used for Viewport debanding.
 		const vec2 dither_offset = vec2(0.535, 8.715);
 		vec3 dither = vec3(dot(vec2(171.0, 231.0), gl_FragCoord.xy + dither_offset));
-		dither.rgb = fract(dither.rgb / vec3(103.0, 71.0, 97.0));
 
 		// Subtract 0.5 to avoid slightly brightening the whole viewport.
 		// Use a dither strength of 100% rather than the 37.5% suggested by the original source.
+		hvec3 noise = hvec3(fract(dither / vec3(103.0, 71.0, 97.0)) - 0.5);
 		if (sc_direct_output()) {
 			// The render target has 8 bits, so divide by 255.
 			if (scene_data.tonemap_encode_srgb != 0u) {
-				frag_color.rgb += (dither.rgb - 0.5) / 255.0; // Encoded above.
+				frag_color.rgb += noise * half(1.0 / 255.0); // Encoded above.
 			} else {
 				// The hardware encodes to sRGB after this shader. An 8-bit step is much smaller near
-				// black than it is near white there, so apply the dither with a square root as the
-				// approximate encoding. In linear light it would be many steps wide in dark areas,
-				// and add light where nothing is drawn.
-				vec3 encoded = sqrt(max(frag_color.rgb, vec3(0.0)));
-				encoded = max(encoded + (dither.rgb - 0.5) / 255.0, vec3(0.0));
-				frag_color.rgb = encoded * encoded;
+				// black than it is near white there, so the dither has to shrink with the color: in
+				// linear light it would be many steps wide in dark areas, and add light where nothing
+				// is drawn. With a square root as the approximate encoding, (sqrt(c) + d)^2 is
+				// c + 2 * d * sqrt(c); the d^2 left out is a hundredth of a step.
+				frag_color.rgb = out_color.rgb + sqrt(abs(out_color.rgb)) * (noise * half(2.0 / 255.0));
 			}
 		} else {
 			// Assume that the scene's own buffer always has 10 bits, so divide by 1023 to align
 			// to 10-bit quantization.
-			frag_color.rgb += (dither.rgb - 0.5) / 1023.0;
+			frag_color.rgb += noise * half(1.0 / 1023.0);
 		}
 	}
 
