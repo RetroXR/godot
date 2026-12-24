@@ -1744,6 +1744,12 @@ namespace respv {
             }
         }
 
+        // Decorations of the results that inlining removes (e.g. RelaxedPrecision on the parameters or the result of
+        // a function) were counted but never written. Remove the words that are left, as they're not instructions.
+        if (dstInlinedDecorationWordIndex < dstInlinedDecorationWordIndexMax) {
+            inlinedSpirvWords.erase(inlinedSpirvWords.begin() + dstInlinedDecorationWordIndex, inlinedSpirvWords.begin() + dstInlinedDecorationWordIndexMax);
+        }
+
         return true;
     }
 
