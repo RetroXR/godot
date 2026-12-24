@@ -2460,9 +2460,24 @@ void main() {
 
 		// Subtract 0.5 to avoid slightly brightening the whole viewport.
 		// Use a dither strength of 100% rather than the 37.5% suggested by the original source.
-		// Assume that this shader always writes to a 10-bit buffer, so divide by 1023 to align
-		// to 10-bit quantization.
-		frag_color.rgb += (dither.rgb - 0.5) / (sc_direct_output() ? 255.0 : 1023.0);
+		if (sc_direct_output()) {
+			// The render target has 8 bits, so divide by 255.
+			if (scene_data.tonemap_encode_srgb != 0u) {
+				frag_color.rgb += (dither.rgb - 0.5) / 255.0; // Encoded above.
+			} else {
+				// The hardware encodes to sRGB after this shader. An 8-bit step is much smaller near
+				// black than it is near white there, so apply the dither with a square root as the
+				// approximate encoding. In linear light it would be many steps wide in dark areas,
+				// and add light where nothing is drawn.
+				vec3 encoded = sqrt(max(frag_color.rgb, vec3(0.0)));
+				encoded = max(encoded + (dither.rgb - 0.5) / 255.0, vec3(0.0));
+				frag_color.rgb = encoded * encoded;
+			}
+		} else {
+			// Assume that the scene's own buffer always has 10 bits, so divide by 1023 to align
+			// to 10-bit quantization.
+			frag_color.rgb += (dither.rgb - 0.5) / 1023.0;
+		}
 	}
 
 #endif //MODE_MULTIPLE_RENDER_TARGETS
