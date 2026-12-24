@@ -385,10 +385,32 @@ public:
 			for (int i = 0; i < p_surfaces.size(); i++) {
 				command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_add_surface, mesh, p_surfaces[i]);
 			}
-			command_queue.push(RSG::scene, &RenderingMethod::mesh_generate_pipelines, mesh, true);
+			command_queue.push(RSG::scene, &RenderingMethod::mesh_generate_pipelines, mesh, true, Vector<RID>());
 		}
 
 		return mesh;
+	}
+
+	virtual void mesh_prepare_materials(RID p_mesh, const TypedArray<RID> &p_materials) override {
+		Vector<RID> materials;
+		materials.resize(p_materials.size());
+		RID *materials_ptrw = materials.ptrw();
+		for (int i = 0; i < p_materials.size(); i++) {
+			materials_ptrw[i] = p_materials[i];
+		}
+		if (materials.is_empty()) {
+			return;
+		}
+
+		bool using_server_thread = Thread::get_caller_id() == server_thread;
+		if (using_server_thread || RSG::rasterizer->can_create_resources_async()) {
+			if (using_server_thread) {
+				command_queue.flush_if_pending();
+			}
+			RSG::scene->mesh_generate_pipelines(p_mesh, using_server_thread, materials);
+		} else {
+			command_queue.push(RSG::scene, &RenderingMethod::mesh_generate_pipelines, p_mesh, true, materials);
+		}
 	}
 
 	FUNC2(mesh_set_blend_shape_count, RID, int)

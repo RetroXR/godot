@@ -2557,6 +2557,15 @@
 				Returns a mesh's number of surfaces.
 			</description>
 		</method>
+		<method name="mesh_prepare_materials">
+			<return type="void" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="materials" type="RID[]" />
+			<description>
+				Compiles the pipelines needed to draw each surface of [param mesh] with the material at the same index of [param materials], and returns once they are ready. Loading a mesh does this for its own materials only: one set on an instance (see [member GeometryInstance3D.material_override] and [method MeshInstance3D.set_surface_override_material]) is otherwise compiled when the instance is first drawn, which can stall the frame. An invalid [RID] skips its surface.
+				[b]Note:[/b] Call this from a thread other than the main thread, as it blocks its caller. Called from the rendering thread, it only starts the compilation.
+			</description>
+		</method>
 		<method name="mesh_set_blend_shape_mode">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />

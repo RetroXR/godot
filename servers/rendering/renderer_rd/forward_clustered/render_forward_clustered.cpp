@@ -5112,13 +5112,18 @@ uint32_t RenderForwardClustered::geometry_instance_get_pair_mask() {
 	return (1 << RSE::INSTANCE_VOXEL_GI);
 }
 
-void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) {
+void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_background_compilation, const Vector<RID> &p_materials) {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RID shadow_mesh = mesh_storage->mesh_get_shadow_mesh(p_mesh);
 	uint32_t surface_count = 0;
 	const RID *materials = mesh_storage->mesh_get_surface_count_and_materials(p_mesh, surface_count);
 	Vector<ShaderPipelinePair> pipeline_pairs;
+	// The materials an instance puts over the mesh's own, by surface; the mesh's own when none are given.
+	if (!p_materials.is_empty()) {
+		surface_count = MIN(surface_count, uint32_t(p_materials.size()));
+		materials = p_materials.ptr();
+	}
 	for (uint32_t i = 0; i < surface_count; i++) {
 		if (materials[i].is_null()) {
 			continue;
