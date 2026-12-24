@@ -515,7 +515,7 @@ void OpenXRVulkanExtension::generate_swapchain_mipmaps(void *p_swapchain_graphic
 	// Each level is written whole, so what it held is not loaded.
 	const LocalVector<SwapchainGraphicsData::Mipmap> &mipmaps = data->mipmaps[p_image_index];
 	for (uint32_t level = 1; level < mipmaps.size(); level++) {
-		copy_effects->copy_to_fb_rect(mipmaps[level - 1].texture, mipmaps[level].framebuffer, Rect2i(Point2i(), mipmaps[level].size), false, false, false, false, RID(), false, false, false, false, Rect2(), 1.0, true, RD::DRAW_IGNORE_COLOR_ALL);
+		copy_effects->copy_to_fb_rect(mipmaps[level - 1].texture, mipmaps[level].framebuffer, Rect2i(Point2i(), mipmaps[level].size), false, false, false, false, RID(), false, false, false, false, Rect2(), 1.0, true, RendererRD::CopyEffects::COPY_TO_FB_FLAG_MODE_NONE, RD::DRAW_IGNORE_COLOR_ALL);
 	}
 
 	// The runtime wants the image back as a color attachment, and the levels above were left ready for sampling.
