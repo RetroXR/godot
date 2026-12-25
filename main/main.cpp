@@ -2721,7 +2721,10 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 #endif
 
 	// start streamline and aftermath now that we know the API.
-	if (rendering_driver == "vulkan") {
+	// Not headless: nothing is drawn there, and slInit() starts NVIDIA's updater (nvngx_update) about 26 times per process.
+	if (display_driver == NULL_DISPLAY_DRIVER) {
+		print_verbose("Streamline: not started, the display driver is headless.");
+	} else if (rendering_driver == "vulkan") {
 		Streamline::get_singleton()->emit_marker(STREAMLINE_MARKER_INITIALIZE_VULKAN);
 		Aftermath::get_singleton()->emit_marker(AFTERMATH_MARKER_INITIALIZE_VULKAN);
 	} else if (rendering_driver == "d3d12") {
