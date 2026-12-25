@@ -201,8 +201,29 @@ void OpenXRFBFoveationExtension::set_foveation_dynamic(XrFoveationDynamicFB p_fo
 	update_profile();
 }
 
-bool OpenXRFBFoveationExtension::is_foveation_eye_tracked_enabled() const {
+bool OpenXRFBFoveationExtension::is_foveation_eye_tracked_supported() const {
 	return is_enabled() && meta_foveation_eye_tracked_ext && meta_vulkan_swapchain_create_info_ext && meta_foveation_eye_tracked_properties.supportsFoveationEyeTracked;
+}
+
+void OpenXRFBFoveationExtension::set_foveation_eye_tracked_enabled(bool p_enabled) {
+	if (foveation_eye_tracked_enabled == p_enabled) {
+		return;
+	}
+	foveation_eye_tracked_enabled = p_enabled;
+	if (!p_enabled) {
+		foveation_eye_tracked_valid.clear();
+	}
+
+	// Update profile will do nothing if we're not yet initialized.
+	update_profile();
+}
+
+bool OpenXRFBFoveationExtension::is_foveation_eye_tracked_enabled() const {
+	return foveation_eye_tracked_enabled && is_foveation_eye_tracked_supported();
+}
+
+bool OpenXRFBFoveationExtension::is_foveation_eye_tracked_valid() const {
+	return is_foveation_eye_tracked_enabled() && foveation_eye_tracked_valid.is_set();
 }
 
 void OpenXRFBFoveationExtension::get_fragment_density_offsets(LocalVector<Vector2i> &r_offsets) {
@@ -225,6 +246,7 @@ void OpenXRFBFoveationExtension::get_fragment_density_offsets(LocalVector<Vector
 		0, // flags
 	};
 	XrResult result = xrGetFoveationEyeTrackedStateMETA(openxr_api->get_session(), &state);
+	foveation_eye_tracked_valid.set_to(XR_SUCCEEDED(result) && (state.flags & XR_FOVEATION_EYE_TRACKED_STATE_VALID_BIT_META));
 	if (XR_FAILED(result)) {
 		print_line("OpenXR: Unable to get foveation offsets [", openxr_api->get_error_string(result), "]");
 		return;
@@ -271,7 +293,7 @@ void OpenXRFBFoveationExtension::_update_profile_rt() {
 	}
 
 	void *next = nullptr;
-	if (meta_foveation_eye_tracked_ext && meta_vulkan_swapchain_create_info_ext && meta_foveation_eye_tracked_properties.supportsFoveationEyeTracked) {
+	if (is_foveation_eye_tracked_enabled()) {
 		meta_foveation_eye_tracked_create_info.next = next;
 		next = &meta_foveation_eye_tracked_create_info;
 	}

@@ -119,6 +119,18 @@
 				[b]Note:[/b] This only returns a valid value after OpenXR has been initialized.
 			</description>
 		</method>
+		<method name="is_foveation_eye_tracked_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the headset can move its foveation with the user's gaze, whether or not it is doing so.
+			</description>
+		</method>
+		<method name="is_foveation_eye_tracked_valid" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if foveation is following the user's gaze now. This is [code]false[/code] while the headset has no gaze to give, for example because the user paused eye tracking.
+			</description>
+		</method>
 		<method name="is_foveation_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -193,6 +205,9 @@
 		</member>
 		<member name="foveation_level" type="int" setter="set_foveation_level" getter="get_foveation_level" default="0">
 			The foveation level, from [code]0[/code] (off) to [code]3[/code] (high). The interface must be initialized before this is accessible.
+		</member>
+		<member name="foveation_eye_tracked" type="bool" setter="set_foveation_eye_tracked" getter="get_foveation_eye_tracked" default="false">
+			If [code]true[/code], foveation follows the user's gaze where [method is_foveation_eye_tracked_supported] says it can. Set this to [code]false[/code] to use fixed foveation, for example while the user has not granted the eye tracking permission. Requires [member ProjectSettings.xr/openxr/foveation_eye_tracked].
 		</member>
 		<member name="foveation_with_subsampled_images" type="bool" setter="set_foveation_with_subsampled_images" getter="get_foveation_with_subsampled_images" default="false">
 			If [code]true[/code], enables subsampled images with foveation, which can provide a performance boost on Vulkan.

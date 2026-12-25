@@ -3342,6 +3342,28 @@ void OpenXRAPI::set_foveation_dynamic(bool p_foveation_dynamic) {
 	}
 }
 
+bool OpenXRAPI::is_foveation_eye_tracked_supported() const {
+	OpenXRFBFoveationExtension *fov_ext = OpenXRFBFoveationExtension::get_singleton();
+	return fov_ext != nullptr && fov_ext->is_foveation_eye_tracked_supported();
+}
+
+bool OpenXRAPI::is_foveation_eye_tracked_valid() const {
+	OpenXRFBFoveationExtension *fov_ext = OpenXRFBFoveationExtension::get_singleton();
+	return fov_ext != nullptr && fov_ext->is_foveation_eye_tracked_valid();
+}
+
+bool OpenXRAPI::get_foveation_eye_tracked() const {
+	OpenXRFBFoveationExtension *fov_ext = OpenXRFBFoveationExtension::get_singleton();
+	return fov_ext != nullptr && fov_ext->is_foveation_eye_tracked_enabled();
+}
+
+void OpenXRAPI::set_foveation_eye_tracked(bool p_enabled) {
+	OpenXRFBFoveationExtension *fov_ext = OpenXRFBFoveationExtension::get_singleton();
+	if (fov_ext != nullptr) {
+		fov_ext->set_foveation_eye_tracked_enabled(p_enabled);
+	}
+}
+
 bool OpenXRAPI::get_foveation_with_subsampled_images() const {
 	OpenXRFBFoveationExtension *fov_ext = OpenXRFBFoveationExtension::get_singleton();
 	if (fov_ext != nullptr) {

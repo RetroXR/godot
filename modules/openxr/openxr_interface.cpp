@@ -95,6 +95,12 @@ void OpenXRInterface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_foveation_dynamic", "foveation_dynamic"), &OpenXRInterface::set_foveation_dynamic);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "foveation_dynamic"), "set_foveation_dynamic", "get_foveation_dynamic");
 
+	ClassDB::bind_method(D_METHOD("is_foveation_eye_tracked_supported"), &OpenXRInterface::is_foveation_eye_tracked_supported);
+	ClassDB::bind_method(D_METHOD("is_foveation_eye_tracked_valid"), &OpenXRInterface::is_foveation_eye_tracked_valid);
+	ClassDB::bind_method(D_METHOD("get_foveation_eye_tracked"), &OpenXRInterface::get_foveation_eye_tracked);
+	ClassDB::bind_method(D_METHOD("set_foveation_eye_tracked", "enabled"), &OpenXRInterface::set_foveation_eye_tracked);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "foveation_eye_tracked"), "set_foveation_eye_tracked", "get_foveation_eye_tracked");
+
 	ClassDB::bind_method(D_METHOD("get_foveation_with_subsampled_images"), &OpenXRInterface::get_foveation_with_subsampled_images);
 	ClassDB::bind_method(D_METHOD("set_foveation_with_subsampled_images", "enabled"), &OpenXRInterface::set_foveation_with_subsampled_images);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "foveation_with_subsampled_images"), "set_foveation_with_subsampled_images", "get_foveation_with_subsampled_images");
@@ -1046,6 +1052,24 @@ void OpenXRInterface::set_foveation_dynamic(bool p_foveation_dynamic) {
 		return;
 	} else {
 		openxr_api->set_foveation_dynamic(p_foveation_dynamic);
+	}
+}
+
+bool OpenXRInterface::is_foveation_eye_tracked_supported() const {
+	return openxr_api != nullptr && openxr_api->is_foveation_eye_tracked_supported();
+}
+
+bool OpenXRInterface::is_foveation_eye_tracked_valid() const {
+	return openxr_api != nullptr && openxr_api->is_foveation_eye_tracked_valid();
+}
+
+bool OpenXRInterface::get_foveation_eye_tracked() const {
+	return openxr_api != nullptr && openxr_api->get_foveation_eye_tracked();
+}
+
+void OpenXRInterface::set_foveation_eye_tracked(bool p_enabled) {
+	if (openxr_api != nullptr) {
+		openxr_api->set_foveation_eye_tracked(p_enabled);
 	}
 }
 
