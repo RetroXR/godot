@@ -5318,7 +5318,13 @@ void Main::cleanup(bool p_force) {
 
 	ResourceLoader::clear_translation_remaps();
 
-	WorkerThreadPool::get_singleton()->exit_languages_threads();
+	// Without a thread of its own the rendering server runs what other threads ask of it on this one, so a task waiting
+	// for an answer from it would wait forever if this thread only waited for the task.
+	void (*serve_rendering)() = nullptr;
+	if (rendering_server && !OS::get_singleton()->is_separate_thread_rendering_enabled()) {
+		serve_rendering = []() { RenderingServer::get_singleton()->sync(); };
+	}
+	WorkerThreadPool::get_singleton()->exit_languages_threads(serve_rendering);
 
 	ScriptServer::finish_languages();
 

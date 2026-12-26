@@ -899,7 +899,7 @@ void WorkerThreadPool::init(int p_thread_count, float p_low_priority_task_ratio)
 	}
 }
 
-void WorkerThreadPool::exit_languages_threads() {
+void WorkerThreadPool::exit_languages_threads(void (*p_while_waiting)()) {
 	if (threads.is_empty()) {
 		return;
 	}
@@ -909,7 +909,15 @@ void WorkerThreadPool::exit_languages_threads() {
 	// Wait until all threads are idle.
 	_switch_runlevel(RUNLEVEL_PRE_EXIT_LANGUAGES);
 	while (runlevel_data.pre_exit_languages.num_idle_threads != threads.size()) {
-		control_cond_var.wait(lock);
+		if (p_while_waiting) {
+			// A task may be waiting for this very thread to do something for it.
+			lock.temp_unlock();
+			p_while_waiting();
+			OS::get_singleton()->delay_usec(500);
+			lock.temp_relock();
+		} else {
+			control_cond_var.wait(lock);
+		}
 	}
 
 	// Wait until all threads have detached from scripting languages.
