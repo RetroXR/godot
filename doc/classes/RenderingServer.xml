@@ -2563,6 +2563,7 @@
 			<param index="1" name="materials" type="RID[]" />
 			<description>
 				Compiles the pipelines needed to draw each surface of [param mesh] with the material at the same index of [param materials], and returns once they are ready. Loading a mesh does this for its own materials only: one set on an instance (see [member GeometryInstance3D.material_override] and [method MeshInstance3D.set_surface_override_material]) is otherwise compiled when the instance is first drawn, which can stall the frame. An invalid [RID] skips its surface.
+				The mesh and the materials can be new, or in use: this waits until the rendering thread has carried out everything asked of it before the call. Until it returns, do not free them, change the mesh's surfaces or change the materials' shaders.
 				[b]Note:[/b] Call this from a thread other than the main thread, as it blocks its caller. Called from the rendering thread, it only starts the compilation.
 			</description>
 		</method>
@@ -2765,6 +2766,14 @@
 				Updates the vertex buffer of the mesh surface with the given [param data]. The expected data per vertex is 8 or 12 bytes (4 bytes per float, 2 floats per [Vector2], and 3 floats per [Vector3]) depending on if the mesh is using [Vector2] or [Vector3] vertices. This value can be determined with [method mesh_surface_get_format_vertex_stride] instead.
 				The starting point of the updates can be changed with [param offset]. The value of [param offset] should be a multiple of 12 bytes in most cases to align to each vertex.
 				A [PackedVector3Array] of vertex locations can be converted into a [PackedByteArray] using [method PackedVector3Array.to_byte_array] for use in [param data].
+			</description>
+		</method>
+		<method name="meshes_prepare_materials">
+			<return type="void" />
+			<param index="0" name="meshes" type="RID[]" />
+			<param index="1" name="materials" type="Array[]" />
+			<description>
+				Does what [method mesh_prepare_materials] does for many meshes, each with the array of materials at the same index of [param materials], and waits for the rendering thread only once. A mesh can be given more than once.
 			</description>
 		</method>
 		<method name="multimesh_allocate_data">

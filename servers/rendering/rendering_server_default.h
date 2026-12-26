@@ -392,24 +392,39 @@ public:
 	}
 
 	virtual void mesh_prepare_materials(RID p_mesh, const TypedArray<RID> &p_materials) override {
-		Vector<RID> materials;
-		materials.resize(p_materials.size());
-		RID *materials_ptrw = materials.ptrw();
-		for (int i = 0; i < p_materials.size(); i++) {
-			materials_ptrw[i] = p_materials[i];
-		}
-		if (materials.is_empty()) {
-			return;
+		TypedArray<RID> meshes;
+		meshes.push_back(p_mesh);
+		TypedArray<Array> materials;
+		materials.push_back(p_materials);
+		meshes_prepare_materials(meshes, materials);
+	}
+
+	virtual void meshes_prepare_materials(const TypedArray<RID> &p_meshes, const TypedArray<Array> &p_materials) override {
+		ERR_FAIL_COND(p_meshes.size() != p_materials.size());
+
+		const bool using_server_thread = Thread::get_caller_id() == server_thread;
+		const bool here = using_server_thread || RSG::rasterizer->can_create_resources_async();
+		if (using_server_thread) {
+			command_queue.flush_if_pending();
+		} else if (here) {
+			// The meshes and the materials may have been made just now, and part of that is still in the queue.
+			command_queue.sync();
 		}
 
-		bool using_server_thread = Thread::get_caller_id() == server_thread;
-		if (using_server_thread || RSG::rasterizer->can_create_resources_async()) {
-			if (using_server_thread) {
-				command_queue.flush_if_pending();
+		for (int i = 0; i < p_meshes.size(); i++) {
+			const Array worn = p_materials[i];
+			Vector<RID> materials;
+			for (const Variant &material : worn) {
+				materials.push_back(material);
 			}
-			RSG::scene->mesh_generate_pipelines(p_mesh, using_server_thread, materials);
-		} else {
-			command_queue.push(RSG::scene, &RenderingMethod::mesh_generate_pipelines, p_mesh, true, materials);
+			if (materials.is_empty()) {
+				continue;
+			}
+			if (here) {
+				RSG::scene->mesh_generate_pipelines(p_meshes[i], using_server_thread, materials);
+			} else {
+				command_queue.push(RSG::scene, &RenderingMethod::mesh_generate_pipelines, RID(p_meshes[i]), true, materials);
+			}
 		}
 	}
 

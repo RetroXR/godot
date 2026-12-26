@@ -5117,13 +5117,16 @@ void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_backgrou
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RID shadow_mesh = mesh_storage->mesh_get_shadow_mesh(p_mesh);
 	uint32_t surface_count = 0;
-	const RID *materials = mesh_storage->mesh_get_surface_count_and_materials(p_mesh, surface_count);
-	Vector<ShaderPipelinePair> pipeline_pairs;
-	// The materials an instance puts over the mesh's own, by surface; the mesh's own when none are given.
-	if (!p_materials.is_empty()) {
-		surface_count = MIN(surface_count, uint32_t(p_materials.size()));
+	const RID *materials = nullptr;
+	if (p_materials.is_empty()) {
+		materials = mesh_storage->mesh_get_surface_count_and_materials(p_mesh, surface_count);
+	} else {
+		// The materials an instance puts over the mesh's own, by surface. The mesh may be in use: its cache of
+		// materials belongs to the render thread, which can be filling or clearing it now.
+		surface_count = MIN(uint32_t(mesh_storage->mesh_get_surface_count(p_mesh)), uint32_t(p_materials.size()));
 		materials = p_materials.ptr();
 	}
+	Vector<ShaderPipelinePair> pipeline_pairs;
 	for (uint32_t i = 0; i < surface_count; i++) {
 		if (materials[i].is_null()) {
 			continue;
