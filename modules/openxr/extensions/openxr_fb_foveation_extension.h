@@ -64,7 +64,9 @@ public:
 	virtual void *set_system_properties_and_get_next_pointer(void *p_next_pointer) override;
 	virtual void *set_swapchain_create_info_and_get_next_pointer(void *p_next_pointer) override;
 
+	virtual void on_session_destroyed() override;
 	virtual void on_main_swapchains_created() override;
+	virtual void on_pre_render() override;
 
 	bool is_enabled() const;
 
@@ -101,6 +103,7 @@ private:
 	XrFoveationDynamicFB foveation_dynamic = XR_FOVEATION_DYNAMIC_DISABLED_FB;
 	bool foveation_eye_tracked_enabled = true;
 	SafeFlag foveation_eye_tracked_valid; // Written on the rendering thread.
+	bool foveation_eye_tracked_used = false; // Whether this frame asked for the gaze. Rendering thread only.
 	bool foveation_with_subsampled_images_enabled = false;
 	bool foveation_with_subsampled_images_active = false;
 

@@ -175,8 +175,21 @@ void *OpenXRFBFoveationExtension::set_swapchain_create_info_and_get_next_pointer
 	return next;
 }
 
+void OpenXRFBFoveationExtension::on_session_destroyed() {
+	foveation_eye_tracked_valid.clear();
+}
+
 void OpenXRFBFoveationExtension::on_main_swapchains_created() {
 	update_profile();
+}
+
+void OpenXRFBFoveationExtension::on_pre_render() {
+	// A frame drawn without following the gaze (foveation is off, for the headset or for the viewport) says nothing
+	// about it, so what the last one that did found out no longer holds.
+	if (!foveation_eye_tracked_used) {
+		foveation_eye_tracked_valid.clear();
+	}
+	foveation_eye_tracked_used = false;
 }
 
 XrFoveationLevelFB OpenXRFBFoveationExtension::get_foveation_level() const {
@@ -246,6 +259,7 @@ void OpenXRFBFoveationExtension::get_fragment_density_offsets(LocalVector<Vector
 		0, // flags
 	};
 	XrResult result = xrGetFoveationEyeTrackedStateMETA(openxr_api->get_session(), &state);
+	foveation_eye_tracked_used = true;
 	foveation_eye_tracked_valid.set_to(XR_SUCCEEDED(result) && (state.flags & XR_FOVEATION_EYE_TRACKED_STATE_VALID_BIT_META));
 	if (XR_FAILED(result)) {
 		print_line("OpenXR: Unable to get foveation offsets [", openxr_api->get_error_string(result), "]");
