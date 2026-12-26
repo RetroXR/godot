@@ -208,7 +208,8 @@ bool OpenXRVulkanExtension::use_fragment_density_offsets() {
 		return false;
 	}
 
-	return fb_foveation->is_foveation_eye_tracked_enabled();
+	// Whether it can be used, not whether it is: the device and every image are made for it once.
+	return fb_foveation->is_foveation_eye_tracked_supported();
 }
 
 void OpenXRVulkanExtension::get_fragment_density_offsets(LocalVector<VkOffset2D> &r_vk_offsets, const Vector2i &p_granularity) {

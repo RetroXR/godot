@@ -297,7 +297,7 @@ public:
 #endif
 
 	void init(int p_thread_count = -1, float p_low_priority_task_ratio = 0.3);
-	void exit_languages_threads();
+	void exit_languages_threads(void (*p_while_waiting)() = nullptr);
 	void finish();
 	WorkerThreadPool(bool p_singleton = true);
 	~WorkerThreadPool();

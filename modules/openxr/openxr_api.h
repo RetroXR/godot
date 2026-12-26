@@ -582,6 +582,11 @@ public:
 	bool get_foveation_dynamic() const;
 	void set_foveation_dynamic(bool p_foveation_dynamic);
 
+	bool is_foveation_eye_tracked_supported() const;
+	bool is_foveation_eye_tracked_valid() const;
+	bool get_foveation_eye_tracked() const;
+	void set_foveation_eye_tracked(bool p_enabled);
+
 	bool get_foveation_with_subsampled_images() const;
 	void set_foveation_with_subsampled_images(bool p_enabled);
 

@@ -39,6 +39,8 @@
 #include "openxr_extension_wrapper.h"
 #include "openxr_fb_update_swapchain_extension.h"
 
+#include "core/templates/safe_refcount.h"
+
 // Always include this as late as possible.
 #include "../openxr_platform_inc.h" // IWYU pragma: keep.
 
@@ -62,7 +64,9 @@ public:
 	virtual void *set_system_properties_and_get_next_pointer(void *p_next_pointer) override;
 	virtual void *set_swapchain_create_info_and_get_next_pointer(void *p_next_pointer) override;
 
+	virtual void on_session_destroyed() override;
 	virtual void on_main_swapchains_created() override;
+	virtual void on_pre_render() override;
 
 	bool is_enabled() const;
 
@@ -72,7 +76,10 @@ public:
 	XrFoveationDynamicFB get_foveation_dynamic() const;
 	void set_foveation_dynamic(XrFoveationDynamicFB p_foveation_dynamic);
 
+	bool is_foveation_eye_tracked_supported() const;
+	void set_foveation_eye_tracked_enabled(bool p_enabled);
 	bool is_foveation_eye_tracked_enabled() const;
+	bool is_foveation_eye_tracked_valid() const;
 	void get_fragment_density_offsets(LocalVector<Vector2i> &r_offsets);
 
 	void set_foveation_with_subsampled_images_enabled(bool p_enabled);
@@ -94,6 +101,9 @@ private:
 	// Configuration
 	XrFoveationLevelFB foveation_level = XR_FOVEATION_LEVEL_NONE_FB;
 	XrFoveationDynamicFB foveation_dynamic = XR_FOVEATION_DYNAMIC_DISABLED_FB;
+	bool foveation_eye_tracked_enabled = true;
+	SafeFlag foveation_eye_tracked_valid; // Written on the rendering thread.
+	bool foveation_eye_tracked_used = false; // Whether this frame asked for the gaze. Rendering thread only.
 	bool foveation_with_subsampled_images_enabled = false;
 	bool foveation_with_subsampled_images_active = false;
 
