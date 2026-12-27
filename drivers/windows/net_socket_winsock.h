@@ -44,6 +44,8 @@ private:
 	SOCKET _sock = INVALID_SOCKET;
 	IP::Type _ip_type = IP::TYPE_NONE;
 	bool _is_stream = false;
+	// Set by shutdown() until the next open(). select() does not return when the socket is shut down locally.
+	HANDLE _shutdown_event = nullptr;
 
 	enum NetError {
 		ERR_NET_WOULD_BLOCK,
@@ -56,6 +58,7 @@ private:
 	};
 
 	NetError _get_socket_error() const;
+	Error _wait_or_shutdown(PollType p_type) const;
 	void _set_socket(SOCKET p_sock, IP::Type p_ip_type, bool p_is_stream);
 	_FORCE_INLINE_ Error _change_multicast_group(IPAddress p_ip, String p_if_name, bool p_add);
 
