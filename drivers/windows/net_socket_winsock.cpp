@@ -116,10 +116,14 @@ void NetSocketWinSock::cleanup() {
 }
 
 NetSocketWinSock::NetSocketWinSock() {
+	_shutdown_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 }
 
 NetSocketWinSock::~NetSocketWinSock() {
 	close();
+	if (_shutdown_event) {
+		CloseHandle(_shutdown_event);
+	}
 }
 
 NetSocketWinSock::NetError NetSocketWinSock::_get_socket_error() const {
@@ -250,6 +254,7 @@ Error NetSocketWinSock::open(Family p_family, Type p_sock_type, IP::Type &ip_typ
 	}
 
 	_is_stream = p_sock_type == TYPE_TCP;
+	ResetEvent(_shutdown_event);
 
 	if (!_is_stream) {
 		// Disable windows feature/bug reporting WSAECONNRESET/WSAENETRESET when
@@ -264,6 +269,26 @@ Error NetSocketWinSock::open(Family p_family, Type p_sock_type, IP::Type &ip_typ
 		}
 	}
 	return OK;
+}
+
+void NetSocketWinSock::shutdown(ShutdownType p_flag) {
+	if (_sock == INVALID_SOCKET) {
+		return;
+	}
+	switch (p_flag) {
+		case ShutdownType::SHUTDOWN_TYPE_READ:
+			::shutdown(_sock, SD_RECEIVE);
+			break;
+		case ShutdownType::SHUTDOWN_TYPE_WRITE:
+			::shutdown(_sock, SD_SEND);
+			break;
+		case ShutdownType::SHUTDOWN_TYPE_READ_WRITE:
+			::shutdown(_sock, SD_BOTH);
+			break;
+		default:
+			ERR_FAIL_MSG("Invalid shutdown flag");
+	}
+	SetEvent(_shutdown_event);
 }
 
 void NetSocketWinSock::close() {
@@ -336,8 +361,51 @@ Error NetSocketWinSock::connect_to_host(Address p_addr) {
 	return OK;
 }
 
+// Waits without a limit, as select() would, but returns when shutdown() is called from another thread too.
+Error NetSocketWinSock::_wait_or_shutdown(PollType p_type) const {
+	WSAEVENT net_event = WSACreateEvent();
+	ERR_FAIL_COND_V(net_event == WSA_INVALID_EVENT, FAILED);
+
+	long mask = FD_CLOSE;
+	if (p_type != POLL_TYPE_OUT) {
+		mask |= FD_READ | FD_ACCEPT;
+	}
+	if (p_type != POLL_TYPE_IN) {
+		mask |= FD_WRITE | FD_CONNECT;
+	}
+
+	Error err = ERR_BUSY;
+	while (err == ERR_BUSY) {
+		// Registered before the socket is checked, so what arrives in between still sets the event.
+		if (WSAEventSelect(_sock, net_event, mask) == SOCKET_ERROR) {
+			err = FAILED;
+			break;
+		}
+		err = poll(p_type, 0);
+		if (err != ERR_BUSY) {
+			break;
+		}
+		HANDLE events[] = { net_event, _shutdown_event };
+		DWORD ret = WaitForMultipleObjects(2, events, FALSE, INFINITE);
+		if (ret == WAIT_OBJECT_0 + 1) {
+			err = OK; // As poll() does on Unix: the next recv or send reports it.
+		} else if (ret != WAIT_OBJECT_0) {
+			err = FAILED;
+		}
+		WSAResetEvent(net_event);
+	}
+
+	WSAEventSelect(_sock, nullptr, 0);
+	WSACloseEvent(net_event);
+	return err;
+}
+
 Error NetSocketWinSock::poll(PollType p_type, int p_timeout) const {
 	ERR_FAIL_COND_V(!is_open(), ERR_UNCONFIGURED);
+
+	if (_is_stream && p_timeout < 0 && _shutdown_event) {
+		return _wait_or_shutdown(p_type);
+	}
 
 	bool ready = false;
 	fd_set rd, wr, ex;
