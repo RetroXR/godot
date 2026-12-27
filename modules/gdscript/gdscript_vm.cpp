@@ -1671,10 +1671,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					OPCODE_BREAK;
 				}
 #endif
-				Object *src_obj = src->operator Object *();
+				// Validated in release builds too, the object may be freed.
+				Object *src_obj = src->get_validated_object();
 
-				if (src_obj && !src_obj->is_class(nc->get_name())) {
-					*dst = Variant(); // invalid cast, assign NULL
+				if (src_obj ? !src_obj->is_class(nc->get_name()) : src->operator Object *() != nullptr) {
+					*dst = Variant(); // invalid cast or freed object, assign NULL
 				} else {
 					*dst = *src;
 				}
@@ -1706,11 +1707,12 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 				bool valid = false;
 
-				if (src->get_type() != Variant::NIL && src->operator Object *() != nullptr) {
-					ScriptInstance *scr_inst = src->operator Object *()->get_script_instance();
+				Object *src_obj = src->get_validated_object();
+				if (src_obj) {
+					ScriptInstance *scr_inst = src_obj->get_script_instance();
 
 					if (scr_inst) {
-						Script *src_type = src->operator Object *()->get_script_instance()->get_script();
+						Script *src_type = scr_inst->get_script();
 
 						while (src_type) {
 							if (src_type == base_type) {
