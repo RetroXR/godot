@@ -724,8 +724,9 @@ void ResourceLoader::_run_load_task_from_pool(void *p_userdata) {
 		memdelete(load_token);
 	}
 
-	MutexLock thread_load_lock(thread_load_mutex);
-	pool_runs_pending--;
+	// Without the loader's lock: this run holds no reference to the token any more, so load_threaded_get() may be deleting
+	// it, and that waits for this run with the lock held. Taking it here hung both for good (v0.20.0-beta.1).
+	pool_runs_pending.decrement();
 }
 
 String ResourceLoader::_validate_local_path(const String &p_path) {
@@ -884,7 +885,7 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 				load_task_ptr->thread_id = Thread::get_caller_id();
 			}
 		} else {
-			pool_runs_pending++;
+			pool_runs_pending.increment();
 			load_task_ptr->task_id = WorkerThreadPool::get_singleton()->add_native_task(&ResourceLoader::_run_load_task_from_pool, load_task_ptr);
 		}
 	} // MutexLock(thread_load_mutex).
@@ -1633,7 +1634,7 @@ void ResourceLoader::clear_thread_load_tasks() {
 
 	while (true) {
 		// RetroXR: a run still queued in the pool points at its task even when the load itself is long done.
-		bool none_running = pool_runs_pending == 0;
+		bool none_running = pool_runs_pending.get() == 0;
 		for (int tid : yielders) {
 			WorkerThreadPool::get_singleton()->notify_yield_over(tid);
 		}
@@ -1840,7 +1841,7 @@ HashMap<int, String> ResourceLoader::thread_waiting_on;
 LocalVector<int> ResourceLoader::yielders;
 
 bool ResourceLoader::cleaning_tasks = false;
-uint32_t ResourceLoader::pool_runs_pending = 0;
+SafeNumeric<uint32_t> ResourceLoader::pool_runs_pending;
 
 HashMap<String, ResourceLoader::LoadToken *> ResourceLoader::user_load_tokens;
 

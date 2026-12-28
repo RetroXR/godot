@@ -35,6 +35,7 @@
 #include "core/object/gdvirtual.gen.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/thread.h"
+#include "core/templates/safe_refcount.h"
 
 namespace CoreBind {
 class ResourceLoader;
@@ -237,7 +238,7 @@ private:
 	static HashMap<int, String> thread_waiting_on;
 	static LocalVector<int> yielders;
 	static bool cleaning_tasks;
-	static uint32_t pool_runs_pending; // Load tasks handed to the WorkerThreadPool that have not returned yet.
+	static SafeNumeric<uint32_t> pool_runs_pending; // Load tasks handed to the WorkerThreadPool that have not returned yet.
 
 	static HashMap<String, LoadToken *> user_load_tokens;
 
