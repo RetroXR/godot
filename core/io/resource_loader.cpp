@@ -1673,6 +1673,10 @@ void ResourceLoader::clear_thread_load_tasks() {
 		if (MessageQueue::get_singleton()) {
 			MessageQueue::get_singleton()->flush();
 		}
+		// RetroXR: a load may be waiting for the rendering server, which without a thread of its own answers on this one.
+		if (RenderingServer::get_singleton()) {
+			_ensure_load_progress();
+		}
 
 		OS::get_singleton()->delay_usec(1000);
 
