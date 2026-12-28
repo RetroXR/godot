@@ -996,6 +996,18 @@ bool ShaderRD::version_free(RID p_version) {
 	return true;
 }
 
+void ShaderRD::version_free_replaced(RID p_version) {
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL(version);
+
+	MutexLock lock(*version->mutex);
+
+	// Not dirty: the new code is in use already.
+	if (version->dirty) {
+		_clear_version(version);
+	}
+}
+
 void ShaderRD::set_variant_enabled(int p_variant, bool p_enabled) {
 	ERR_FAIL_COND(version_owner.get_rid_count() > 0); //versions exist
 	ERR_FAIL_INDEX(p_variant, variants_enabled.size());
