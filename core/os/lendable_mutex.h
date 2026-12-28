@@ -104,6 +104,7 @@ class ThreadWait {
 
 	const LendableMutex *lent = nullptr; // Until it is back.
 	uint64_t loan_id = 0;
+	const void *lent_for = nullptr; // What the borrower was in the middle of. It is not done before the lock is back.
 
 	bool _leads_to(const ThreadWork *p_performing);
 	static void _loan_is_back(uint64_t p_loan_id);

@@ -115,6 +115,7 @@ void ThreadWait::end() {
 				}
 				break;
 			}
+			awaited = lent_for; // What it waited for is done, by whichever thread. From here on it waits for the borrower.
 		}
 		// Still in the list: the borrower may come to wait for what this thread is in the middle of, and that is a ring.
 		lent_mutex->_take_back(id);
@@ -221,6 +222,7 @@ bool ThreadWait::_lend_to_caller(Thread::ID p_holder, uint32_t p_holder_level, c
 		if (E->thread_id == p_holder && E->level > p_holder_level && E->pass != last_pass && E->_leads_to(ThreadWork::current)) {
 			outermost->lent = p_mutex;
 			outermost->loan_id = p_loan_id;
+			outermost->lent_for = ThreadWork::current->work;
 			return true;
 		}
 	}
