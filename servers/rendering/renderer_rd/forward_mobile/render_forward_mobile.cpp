@@ -3486,14 +3486,14 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 		attachment.usage_flags = p_direct_target->usage_flags;
 	} else {
 		attachment.format = p_direct_target ? p_direct_target->format : p_color_format; // A resolve needs both formats alike.
-		attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, p_can_be_storage);
+		attachment.usage_flags = p_direct_target ? RenderSceneBuffersRD::get_color_msaa_direct_usage_bits() : RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, p_can_be_storage);
 	}
 	attachments.push_back(attachment);
 
 	// Depth attachment.
 	attachment.samples = p_samples;
 	attachment.format = RenderSceneBuffersRD::get_depth_format(false, multisampling, p_can_be_storage);
-	attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(false, multisampling, p_can_be_storage);
+	attachment.usage_flags = p_direct_target ? RenderSceneBuffersRD::get_depth_direct_usage_bits() : RenderSceneBuffersRD::get_depth_usage_bits(false, multisampling, p_can_be_storage);
 	attachments.push_back(attachment);
 
 	if (p_vrs) {

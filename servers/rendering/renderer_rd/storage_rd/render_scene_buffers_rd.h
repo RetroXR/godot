@@ -385,6 +385,10 @@ public:
 	static RSE::ViewportMSAA get_nearest_supported_msaa(RSE::ViewportMSAA p_msaa, RD::DataFormat p_format, uint32_t p_usage_bits);
 	static RSE::ViewportMSAA get_nearest_supported_msaa_3d(RSE::ViewportMSAA p_msaa, bool p_storage);
 	static uint32_t get_depth_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
+	// The buffers of a pass that draws straight into the render target. A framebuffer format includes these flags, so the
+	// pipelines compiled ahead of time for that pass have to be made with the same ones.
+	static uint32_t get_color_msaa_direct_usage_bits();
+	static uint32_t get_depth_direct_usage_bits();
 	static RD::DataFormat get_velocity_format();
 	static uint32_t get_velocity_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 	static RD::DataFormat get_vrs_format();
