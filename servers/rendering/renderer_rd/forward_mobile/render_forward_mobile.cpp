@@ -328,11 +328,9 @@ RID RenderForwardMobile::RenderBufferDataForwardMobile::get_color_fbs(Framebuffe
 	if (direct_view.is_valid()) {
 		// 0 - color buffer: the target itself or, under MSAA, a buffer of the target's format that resolves into it.
 		textures.push_back(use_msaa ? render_buffers->get_color_msaa_direct(RD::get_singleton()->texture_get_format(direct_view).format, subsampled) : direct_view);
-		if (subsampled) {
-			textures.push_back(use_msaa ? render_buffers->get_depth_msaa_subsampled() : render_buffers->get_depth_subsampled()); // 1 - depth buffer.
-		} else {
-			textures.push_back(use_msaa ? render_buffers->get_depth_msaa() : render_buffers->get_depth_texture()); // 1 - depth buffer.
-		}
+		// 1 - depth buffer. Without MSAA a depth buffer the target brings (the headset's own) is drawn into as it is.
+		const bool own_depth = use_msaa || subsampled || !texture_storage->render_target_get_override_depth(render_buffers->get_render_target()).is_valid();
+		textures.push_back(own_depth ? render_buffers->get_depth_direct(subsampled) : render_buffers->get_depth_texture());
 	} else if (subsampled) {
 		textures.push_back(use_msaa ? render_buffers->get_color_msaa_subsampled() : render_buffers->get_color_subsampled()); // 0 - color buffer.
 		textures.push_back(use_msaa ? render_buffers->get_depth_msaa_subsampled() : render_buffers->get_depth_subsampled()); // 1 - depth buffer.
