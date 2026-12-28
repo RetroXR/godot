@@ -187,6 +187,7 @@ private:
 	bool _take_queued_task(Task *p_task);
 	Task *_find_queued_task_of(const Group *p_group);
 	static bool _caller_must_not_nest();
+	bool _caller_runs_awaited() const;
 
 	static WorkerThreadPool *singleton;
 
@@ -256,6 +257,7 @@ public:
 
 	void yield();
 	void notify_yield_over(TaskID p_task_id);
+	bool process_queued_task(); // RetroXR: instead of yield(), for a wait that has to go on looking.
 
 	template <typename C, typename M, typename U>
 	GroupID add_template_group_task(C *p_instance, M p_method, U p_userdata, int p_elements, int p_tasks = -1, bool p_high_priority = false, const String &p_description = String()) {

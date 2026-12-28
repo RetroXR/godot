@@ -100,6 +100,7 @@ class ThreadWait {
 	uint64_t pass = 0;
 	bool active = false;
 	bool can_take_over = false;
+	bool elsewhere = false; // At work on something else for now, not looking at what it waits for.
 
 	const LendableMutex *lent = nullptr; // Until it is back.
 	uint64_t loan_id = 0;
@@ -115,8 +116,10 @@ public:
 	static String describe_all();
 
 	// Whether threads wait for each other in a ring and the caller, of those that can do the awaited work themselves, is
-	// the one to do so.
+	// the one to do so. The wait counts as over once this says so. Every wait that can take over has to go on asking: a
+	// thread that does something else meanwhile says so (set_elsewhere()), or the others leave the ring to it.
 	bool is_to_break_ring();
+	void set_elsewhere(bool p_elsewhere);
 
 	// Returns once whatever was lent meanwhile is back. Call it with no lock held that the borrower could need.
 	void end();
@@ -191,6 +194,7 @@ public:
 	static String describe_all() { return String(); }
 
 	bool is_to_break_ring() { return false; }
+	void set_elsewhere(bool p_elsewhere) {}
 	void end() {}
 
 	ThreadWait(const void *p_work, bool p_can_take_over = false) {}

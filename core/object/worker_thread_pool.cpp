@@ -466,6 +466,17 @@ bool WorkerThreadPool::_caller_must_not_nest() {
 	return ThreadWork::caller_is_loading() || LendableMutex::caller_holds_any();
 }
 
+// RetroXR: whether the caller runs what it waits for itself, as long as no worker has it, and nothing else. Besides the
+// above, that is the render thread (the main thread, where it draws): loads wait for it, and with every worker in one of
+// those nobody is left to run what it waits for. Call it with task_mutex held.
+bool WorkerThreadPool::_caller_runs_awaited() const {
+	if (_caller_must_not_nest() || Thread::is_main_thread()) {
+		return true;
+	}
+	const int *caller_index = thread_ids.getptr(Thread::get_caller_id());
+	return caller_index && threads[*caller_index].has_pump_task;
+}
+
 Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id) {
 	task_mutex.lock();
 	Task **taskp = tasks.getptr(p_task_id);
@@ -520,7 +531,7 @@ Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id) {
 			task_allocator.free(task);
 		}
 	} else {
-		const bool run_here = this == singleton && !task->is_pump_task && _caller_must_not_nest() && _take_queued_task(task);
+		const bool run_here = this == singleton && !task->is_pump_task && _caller_runs_awaited() && _take_queued_task(task);
 		task_mutex.unlock();
 		if (run_here) {
 			_process_task(task);
@@ -621,7 +632,7 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 			// The one task it does run is the one it waits for, if that is still queued: the other workers can all be
 			// inside loads that wait for each other and for the main thread, itself waiting for this one (a Quest 3 on
 			// v0.19.1, 2026-12-22: a canvas pipeline's compile that nobody was left to run).
-			p_caller_pool_thread->takes_only_awaited = p_caller_pool_thread->has_pump_task || _caller_must_not_nest();
+			p_caller_pool_thread->takes_only_awaited = _caller_runs_awaited();
 			if (p_caller_pool_thread->takes_only_awaited) {
 				if (p_task != ThreadData::YIELDING && !p_task->is_pump_task && _take_queued_task(p_task)) {
 					task_to_process = p_task;
@@ -733,6 +744,36 @@ void WorkerThreadPool::yield() {
 	}
 }
 
+// RetroXR: runs one queued task on top of the caller's, a pool thread's, and returns whether there was one it may take.
+bool WorkerThreadPool::process_queued_task() {
+	Task *task = nullptr;
+	{
+		MutexLock lock(task_mutex);
+
+		const int *caller_index = thread_ids.getptr(Thread::get_caller_id());
+		ERR_FAIL_NULL_V_MSG(caller_index, false, "This function can only be called from a worker thread.");
+		if (_caller_runs_awaited()) {
+			return false;
+		}
+
+		if (!task_queue.first() && threads[*caller_index].current_task->low_priority) {
+			_try_promote_low_priority_task(); // For this thread, whose own low-priority task stands still meanwhile.
+		}
+		for (SelfList<Task> *E = task_queue.first(); E; E = E->next()) {
+			if (!E->self()->is_pump_task) {
+				task = E->self();
+				task_queue.remove(E);
+				break;
+			}
+		}
+	}
+
+	if (task) {
+		_process_task(task);
+	}
+	return task != nullptr;
+}
+
 void WorkerThreadPool::notify_yield_over(TaskID p_task_id) {
 	MutexLock task_lock(task_mutex);
 	Task **taskp = tasks.getptr(p_task_id);
@@ -836,10 +877,9 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 	{
 		Group *group = *groupp;
 
-		// RetroXR: see _caller_must_not_nest().
-		while (this == singleton && _caller_must_not_nest()) {
+		while (this == singleton) {
 			task_mutex.lock();
-			Task *task = _find_queued_task_of(group);
+			Task *task = _caller_runs_awaited() ? _find_queued_task_of(group) : nullptr;
 			if (task) {
 				_take_queued_task(task);
 			}

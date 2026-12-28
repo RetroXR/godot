@@ -95,24 +95,37 @@ void ThreadWait::end() {
 		return;
 	}
 	active = false;
+
+	while (true) {
+		const LendableMutex *lent_mutex = nullptr;
+		uint64_t id = 0;
+		{
+			MutexLock lock(list_mutex);
+			lent_mutex = lent;
+			id = loan_id;
+			if (!lent_mutex) {
+				// Nobody borrows through this wait from here on.
+				if (prev) {
+					prev->next = next;
+				} else {
+					first = next;
+				}
+				if (next) {
+					next->prev = prev;
+				}
+				break;
+			}
+		}
+		// Still in the list: the borrower may come to wait for what this thread is in the middle of, and that is a ring.
+		lent_mutex->_take_back(id);
+	}
+
 	caller_level--;
+}
 
-	{
-		MutexLock lock(list_mutex);
-		if (prev) {
-			prev->next = next;
-		} else {
-			first = next;
-		}
-		if (next) {
-			next->prev = prev;
-		}
-	}
-
-	// Nobody borrows through this wait from here on, or changes these.
-	if (lent) {
-		lent->_take_back(loan_id);
-	}
+void ThreadWait::set_elsewhere(bool p_elsewhere) {
+	MutexLock lock(list_mutex);
+	elsewhere = p_elsewhere;
 }
 
 // Whether the awaited work cannot be over before a thread that is in the middle of `p_performing` goes on.
@@ -162,7 +175,7 @@ bool ThreadWait::is_to_break_ring() {
 		return false;
 	}
 	for (ThreadWait *E = first; E; E = E->next) {
-		if (!E->can_take_over || E->lent || E->thread_id >= thread_id) {
+		if (!E->can_take_over || E->elsewhere || E->lent || E->thread_id >= thread_id) {
 			continue;
 		}
 		last_pass++;
@@ -174,6 +187,7 @@ bool ThreadWait::is_to_break_ring() {
 			return false; // In the same ring, and it comes first.
 		}
 	}
+	awaited = nullptr; // So that nobody else does it too before this wait has ended.
 	return true;
 }
 

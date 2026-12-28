@@ -232,7 +232,6 @@ private:
 
 	static HashMap<String, ThreadLoadTask> thread_load_tasks;
 	static HashMap<int, String> thread_waiting_on;
-	static LocalVector<int> yielders;
 	static bool cleaning_tasks;
 	static SafeNumeric<uint32_t> pool_runs_pending; // Load tasks handed to the WorkerThreadPool that have not returned yet.
 
