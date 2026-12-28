@@ -56,6 +56,8 @@
 #define RB_TEX_DEPTH_MSAA SNAME("depth_msaa")
 #define RB_TEX_DEPTH_SUBSAMPLED SNAME("depth_subsampled")
 #define RB_TEX_DEPTH_MSAA_SUBSAMPLED SNAME("depth_msaa_subsampled")
+#define RB_TEX_DEPTH_DIRECT SNAME("depth_direct")
+#define RB_TEX_DEPTH_DIRECT_SUBSAMPLED SNAME("depth_direct_subsampled")
 #define RB_TEX_VELOCITY SNAME("velocity")
 #define RB_TEX_VELOCITY_MSAA SNAME("velocity_msaa")
 
@@ -73,6 +75,7 @@ private:
 	bool upscaler_ready = false;
 	bool depth_reconstruct_requested = false;
 	bool can_be_storage = true;
+	bool scene_buffers_configured = false; // Set up for a viewport: its color and depth buffers may be made.
 	bool direct_output = false; // Scene drawn straight into an LDR target: no luminance scaling.
 	bool force_hdr = false;
 	uint32_t max_cluster_elements = 512;
@@ -265,12 +268,15 @@ public:
 	// For our internal textures we provide some easy access methods.
 
 	_FORCE_INLINE_ bool has_internal_texture() const {
-		return has_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR);
+		return scene_buffers_configured;
 	}
-	_FORCE_INLINE_ RID get_internal_texture() const {
+	void ensure_internal_texture();
+	_FORCE_INLINE_ RID get_internal_texture() {
+		ensure_internal_texture();
 		return get_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR);
 	}
 	_FORCE_INLINE_ RID get_internal_texture(const uint32_t p_layer) {
+		ensure_internal_texture();
 		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_COLOR, p_layer, 0);
 	}
 	_FORCE_INLINE_ RID get_internal_texture_reactive(const uint32_t p_layer) {
@@ -279,6 +285,7 @@ public:
 		alpha_only_view.swizzle_g = RD::TEXTURE_SWIZZLE_A;
 		alpha_only_view.swizzle_b = RD::TEXTURE_SWIZZLE_A;
 		alpha_only_view.swizzle_a = RD::TEXTURE_SWIZZLE_A;
+		ensure_internal_texture();
 		return get_texture_slice_view(RB_SCOPE_BUFFERS, RB_TEX_COLOR, p_layer, 0, 1, 1, alpha_only_view);
 	}
 	RID get_color_msaa();
@@ -288,16 +295,18 @@ public:
 	}
 	RID get_color_msaa_direct(RD::DataFormat p_target_format, bool p_subsampled);
 
+	void ensure_depth_texture();
 	bool has_depth_texture();
 	RID get_depth_texture();
 	RID get_depth_texture(const uint32_t p_layer);
 
-	RID get_depth_msaa() const {
-		return get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA);
-	}
+	RID get_depth_msaa();
 	RID get_depth_msaa(uint32_t p_layer) {
+		get_depth_msaa(); // Make sure it exists.
 		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, p_layer, 0);
 	}
+
+	RID get_depth_direct(bool p_subsampled);
 
 	RID get_color_subsampled();
 	RID get_color_msaa_subsampled();
@@ -434,8 +443,8 @@ private:
 
 	RID _get_depth_texture(bool p_msaa = false) {
 		if (p_msaa) {
-			if (has_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA)) {
-				return get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA);
+			if (msaa_3d != RSE::VIEWPORT_MSAA_DISABLED) {
+				return get_depth_msaa();
 			} else {
 				return RID();
 			}
@@ -448,8 +457,8 @@ private:
 
 	RID _get_depth_layer(const uint32_t p_layer, bool p_msaa = false) {
 		if (p_msaa) {
-			if (has_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA)) {
-				return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, p_layer, 0);
+			if (msaa_3d != RSE::VIEWPORT_MSAA_DISABLED) {
+				return get_depth_msaa(p_layer);
 			} else {
 				return RID();
 			}

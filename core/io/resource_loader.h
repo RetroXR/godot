@@ -35,12 +35,11 @@
 #include "core/object/gdvirtual.gen.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/thread.h"
+#include "core/templates/safe_refcount.h"
 
 namespace CoreBind {
 class ResourceLoader;
 }
-
-class ConditionVariable;
 
 template <int Tag>
 class SafeBinaryMutex;
@@ -182,8 +181,6 @@ private:
 		WorkerThreadPool::TaskID task_id = 0; // Used if run on a worker thread from the pool.
 		Thread::ID thread_id = 0; // Used if running on an user thread (e.g., simple non-threaded load).
 		int thread_index = -1;
-		ConditionVariable *cond_var = nullptr; // In not in the worker pool or already awaiting, this is used as a secondary awaiting mechanism.
-		uint32_t awaiters_count = 0;
 		LoadToken *load_token = nullptr;
 		String local_path;
 		String type_hint;
@@ -235,11 +232,12 @@ private:
 
 	static HashMap<String, ThreadLoadTask> thread_load_tasks;
 	static HashMap<int, String> thread_waiting_on;
-	static LocalVector<int> yielders;
 	static bool cleaning_tasks;
-	static uint32_t pool_runs_pending; // Load tasks handed to the WorkerThreadPool that have not returned yet.
+	static SafeNumeric<uint32_t> pool_runs_pending; // Load tasks handed to the WorkerThreadPool that have not returned yet.
 
 	static HashMap<String, LoadToken *> user_load_tokens;
+
+	static void _log_long_wait(const String &p_local_path, uint64_t &r_waiting_since);
 
 	static float _dependency_get_progress(const String &p_path);
 

@@ -40,7 +40,7 @@
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
 #include "core/object/script_language.h"
-#include "core/os/condition_variable.h"
+#include "core/os/lendable_mutex.h"
 #include "core/os/os.h"
 #include "core/os/safe_binary_mutex.h"
 #include "core/string/print_string.h"
@@ -332,6 +332,15 @@ Ref<Resource> ResourceLoader::_load(const String &p_path, const String &p_origin
 	ERR_FAIL_V_MSG(Ref<Resource>(), vformat("No loader found for resource: %s (expected type: %s)", p_path, !p_type_hint.is_empty() ? p_type_hint : "unknown"));
 }
 
+// RetroXR: a load that waits for good leaves nothing in the log to tell why. Said once a wait.
+void ResourceLoader::_log_long_wait(const String &p_local_path, uint64_t &r_waiting_since) {
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	if (r_waiting_since != 0 && now > r_waiting_since + ThreadWait::LONG_WAIT_MSEC) {
+		print_line(vformat("[ResourceLoader] thread %d has waited %d s for '%s'.%s", Thread::get_caller_id(), ThreadWait::LONG_WAIT_MSEC / 1000, p_local_path, ThreadWait::describe_all()));
+		r_waiting_since = 0;
+	}
+}
+
 // This implementation must allow re-entrancy for a task that started awaiting in a deeper stack frame.
 // The load task token must be manually re-referenced before this is called, which includes threaded runs.
 void ResourceLoader::_run_load_task(void *p_userdata) {
@@ -374,6 +383,8 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 
 		ThreadLoadStatus status;
 		LocalVector<int> chain;
+		ThreadWait thread_wait(&load_task, true);
+		uint64_t waiting_since = OS::get_singleton()->get_ticks_msec();
 
 		do {
 			chain.clear();
@@ -453,45 +464,45 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						wait = false;
 					}
 				}
+
+				// RetroXR: the chain above knows the pool's threads apart and no other, so a ring that the main thread is in
+				// was found by nobody, or left to it (-1 is the lowest), and it does not look. Nor does it see a ring that
+				// goes through a task or the script lock.
+				if (wait && thread_wait.is_to_break_ring()) {
+					print_verbose(vformat("CYCLE: Loading '%s' on thread %d too, the one that has it waits for this one", load_task.local_path, thread_index));
+					load_task.thread_index = thread_index;
+					thread_waiting_on.erase(thread_index);
+					wait = false;
+				}
 			} else {
 				wait = false;
 			}
 
-			// Only yield if we ultimately found a task that we are waiting on.
-			bool should_yield = progress_blocked && wait && waiting_on_task && thread_index != -1;
-
-			if (should_yield) {
-				// We need to make sure we yield on our actual current task. If we are
-				// waiting we are certainly not the the task being ran.
-				yielders.push_back(WorkerThreadPool::get_singleton()->get_caller_task_id());
-			}
-
 			thread_load_mutex.unlock();
 
-			if (should_yield) {
-				// We are blocked on some upstream task in our dependency chain. We
-				// don't know how long it will take or what is needed to unblock it.
-				// If we yield we give the WTP a free thread to solve the problem.
+			// We are blocked on some upstream task in our dependency chain. We don't know how long it will take or what is
+			// needed to unblock it, so we give the WTP a hand meanwhile.
+			// RetroXR: one task at a time. This used to sleep in the pool until a load was over, where it did not notice that
+			// it had become part of a ring. In the middle of a load it takes nothing (_caller_must_not_nest()).
+			bool helped = false;
+			if (progress_blocked && wait && waiting_on_task && thread_index != -1) {
 				int load_nesting_backup = load_nesting;
 				load_nesting = 0;
-				WorkerThreadPool::get_singleton()->yield();
+				thread_wait.set_elsewhere(true);
+				helped = WorkerThreadPool::get_singleton()->process_queued_task();
+				thread_wait.set_elsewhere(false);
 				DEV_ASSERT(load_nesting == 0);
 				load_nesting = load_nesting_backup;
+			}
 
-				thread_load_mutex.lock();
-				yielders.erase(WorkerThreadPool::get_singleton()->get_caller_task_id());
-				status = load_task.status;
-				thread_load_mutex.unlock();
-			} else if (wait) {
-				// Forward progress is being made, just wait for task completion.
-				// If we are not currently blocked more dependencies might block later,
-				// so we cannot yield or wait on a task.
-				// This is not the most optimal thing to do, but it is safe. Either the
-				// dependency will complete soon, or will block soon when we can safely
-				// yield.
+			if (wait && !helped) {
+				// This is not the most optimal thing to do, but it is safe: the dependency can come to be blocked at any time.
 				OS::get_singleton()->delay_usec(1000);
+				_log_long_wait(load_task.local_path, waiting_since);
 			}
 		} while (wait && status == THREAD_LOAD_IN_PROGRESS && !cleaning_tasks);
+
+		thread_wait.end();
 
 		if (cleaning_tasks || status != THREAD_LOAD_IN_PROGRESS) {
 			curr_load_task = curr_load_task_backup;
@@ -520,6 +531,8 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		// do it ourselves anyway
 	}
 
+	ThreadWork thread_work(&load_task, &load_task.local_path);
+
 	// Thread-safe either if it's the current thread or a brand new one.
 	CallQueue *own_mq_override = nullptr;
 	if (load_nesting == 0) {
@@ -546,6 +559,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	thread_load_mutex.lock();
 	bool thread_load_mutex_held = true;
 
+	const Ref<Resource> finished_by_another = load_task.resource; // RetroXR: the wait below is for good if it dies meanwhile.
 	bool was_finished = load_task.finished_load;
 	if (load_task.resource.is_valid()) {
 		load_task.finished_load = true;
@@ -572,9 +586,11 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			if (was_finished) {
 				// If another thread already finished the entire load wait for it to complete
 				// cache registration, then use their instance.
+				uint64_t waiting_since = OS::get_singleton()->get_ticks_msec();
 				while (!old_res.is_valid()) {
 					ResourceCache::lock.unlock();
 					OS::get_singleton()->delay_usec(1000);
+					_log_long_wait(load_task.local_path, waiting_since);
 					ResourceCache::lock.lock();
 					old_res = ResourceCache::get_ref(load_task.local_path);
 				}
@@ -639,8 +655,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	}
 
 	if (cleaning_tasks) {
-		// If we are cleaning don't wake up yielders here.
-		// And don't unreference the load token, it will get destroyed
+		// If we are cleaning don't unreference the load token, it will get destroyed
 		// with the task later.
 		load_task.status = THREAD_LOAD_FAILED;
 		thread_load_mutex.unlock();
@@ -663,20 +678,10 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		load_task.status = THREAD_LOAD_LOADED;
 	}
 
-	if (load_task.cond_var && load_task.need_wait) {
-		load_task.cond_var->notify_all();
-	}
 	load_task.need_wait = false;
 
 	if (!thread_waiting_on_backup.is_empty()) {
 		thread_waiting_on[thread_index] = thread_waiting_on_backup;
-	}
-
-	for (int tid : yielders) {
-		// Thundering herd, but not really an issue in practice. The
-		// number of threads in the WorkerThreadPool is bound and
-		// low.
-		WorkerThreadPool::get_singleton()->notify_yield_over(tid);
 	}
 
 	thread_load_mutex.unlock();
@@ -724,8 +729,9 @@ void ResourceLoader::_run_load_task_from_pool(void *p_userdata) {
 		memdelete(load_token);
 	}
 
-	MutexLock thread_load_lock(thread_load_mutex);
-	pool_runs_pending--;
+	// Without the loader's lock: this run holds no reference to the token any more, so load_threaded_get() may be deleting
+	// it, and that waits for this run with the lock held. Taking it here hung both for good (v0.20.0-beta.1).
+	pool_runs_pending.decrement();
 }
 
 String ResourceLoader::_validate_local_path(const String &p_path) {
@@ -884,7 +890,7 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 				load_task_ptr->thread_id = Thread::get_caller_id();
 			}
 		} else {
-			pool_runs_pending++;
+			pool_runs_pending.increment();
 			load_task_ptr->task_id = WorkerThreadPool::get_singleton()->add_native_task(&ResourceLoader::_run_load_task_from_pool, load_task_ptr);
 		}
 	} // MutexLock(thread_load_mutex).
@@ -1010,8 +1016,11 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 				load_task_ptr = &thread_load_tasks[load_token->local_path];
 			}
 
+			ThreadWait thread_wait(load_task_ptr);
+			uint64_t waiting_since = OS::get_singleton()->get_ticks_msec();
 			while (load_task_ptr->status == THREAD_LOAD_IN_PROGRESS) {
 				thread_load_lock.temp_unlock();
+				_log_long_wait(load_token->local_path, waiting_since);
 				bool exit = !_ensure_load_progress();
 				OS::get_singleton()->delay_usec(1000);
 				if (MessageQueue::get_singleton()) {
@@ -1023,6 +1032,9 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 					break;
 				}
 			}
+			thread_load_lock.temp_unlock();
+			thread_wait.end();
+			thread_load_lock.temp_relock();
 		}
 
 		res = _load_complete_inner(*load_token, r_error, thread_load_lock);
@@ -1121,19 +1133,29 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 				DEV_ASSERT(load_task.status == THREAD_LOAD_FAILED || load_task.status == THREAD_LOAD_LOADED);
 			} else if (load_task.need_wait) {
 				// Loading thread is main or user thread.
-				if (!load_task.cond_var) {
-					load_task.cond_var = memnew(ConditionVariable);
-				}
-				load_task.awaiters_count++;
+				ThreadWait thread_wait(&load_task, true);
+				bool take_over = false;
+				uint64_t waiting_since = OS::get_singleton()->get_ticks_msec();
 				do {
-					load_task.cond_var->wait(p_thread_load_lock);
+					// RetroXR: this used to sleep until told. The thread that has it may come to wait for this one, which
+					// nobody tells, so it looks, as _run_load_task() does.
+					p_thread_load_lock.temp_unlock();
+					OS::get_singleton()->delay_usec(1000);
+					_log_long_wait(load_task.local_path, waiting_since);
+					p_thread_load_lock.temp_relock();
+					take_over = load_task.need_wait && thread_wait.is_to_break_ring();
+					if (take_over) {
+						break;
+					}
 					DEV_ASSERT(thread_load_tasks.has(p_load_token.local_path) && p_load_token.get_reference_count());
 				} while (load_task.need_wait);
-				load_task.awaiters_count--;
-				if (load_task.awaiters_count == 0) {
-					memdelete(load_task.cond_var);
-					load_task.cond_var = nullptr;
+				p_thread_load_lock.temp_unlock();
+				thread_wait.end();
+				if (take_over) {
+					load_task.load_token->reference();
+					_run_load_task(&load_task);
 				}
+				p_thread_load_lock.temp_relock();
 
 				DEV_ASSERT(load_task.status == THREAD_LOAD_FAILED || load_task.status == THREAD_LOAD_LOADED);
 			}
@@ -1633,16 +1655,10 @@ void ResourceLoader::clear_thread_load_tasks() {
 
 	while (true) {
 		// RetroXR: a run still queued in the pool points at its task even when the load itself is long done.
-		bool none_running = pool_runs_pending == 0;
-		for (int tid : yielders) {
-			WorkerThreadPool::get_singleton()->notify_yield_over(tid);
-		}
+		bool none_running = pool_runs_pending.get() == 0;
 		if (thread_load_tasks.size()) {
 			for (KeyValue<String, ResourceLoader::ThreadLoadTask> &E : thread_load_tasks) {
 				if (E.value.status == THREAD_LOAD_IN_PROGRESS) {
-					if (E.value.cond_var && E.value.need_wait) {
-						E.value.cond_var->notify_all();
-					}
 					E.value.need_wait = false;
 					none_running = false;
 				}
@@ -1674,7 +1690,6 @@ void ResourceLoader::clear_thread_load_tasks() {
 
 	thread_load_tasks.clear();
 	thread_waiting_on.clear();
-	// yielders is already guaranteed to be empty now
 
 	cleaning_tasks = false;
 }
@@ -1837,10 +1852,9 @@ thread_local SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG>::TLSData SafeBina
 SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG> ResourceLoader::thread_load_mutex;
 HashMap<String, ResourceLoader::ThreadLoadTask> ResourceLoader::thread_load_tasks;
 HashMap<int, String> ResourceLoader::thread_waiting_on;
-LocalVector<int> ResourceLoader::yielders;
 
 bool ResourceLoader::cleaning_tasks = false;
-uint32_t ResourceLoader::pool_runs_pending = 0;
+SafeNumeric<uint32_t> ResourceLoader::pool_runs_pending;
 
 HashMap<String, ResourceLoader::LoadToken *> ResourceLoader::user_load_tokens;
 

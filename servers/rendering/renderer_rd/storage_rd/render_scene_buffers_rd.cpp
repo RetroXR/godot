@@ -185,32 +185,18 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 	// cleanout any old buffers we had.
 	cleanup();
 
-	// Create our color buffer.
-	const bool resolve_target = msaa_3d != RSE::VIEWPORT_MSAA_DISABLED;
-	// On the mobile renderer (the one that cannot use storage) the colour and
-	// depth buffers are marked discardable: the render graph then stores an
-	// attachment at the end of a pass only when a later command reads it, and
-	// on the subpass tonemap path nothing does. Otherwise both are written back
-	// to memory every frame - at a 2940x3080 stereo eye buffer that is two 72 MB
-	// stores for nobody, measured at ~3 ms of a 5.9 ms empty frame on a Quest 3.
-	const bool discard_when_unread = !can_be_storage;
-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR, get_base_data_format(), get_color_usage_bits(resolve_target, false, can_be_storage), RD::TEXTURE_SAMPLES_1, Size2i(), 0, 1, true, discard_when_unread);
+	texture_samples = msaa_3d == RSE::VIEWPORT_MSAA_DISABLED ? RD::TEXTURE_SAMPLES_1 : msaa_to_samples(msaa_3d);
+	scene_buffers_configured = true;
 
-	// TODO: Detect when it is safe to use RD::TEXTURE_USAGE_TRANSIENT_BIT for RB_TEX_DEPTH, RB_TEX_COLOR_MSAA and/or RB_TEX_DEPTH_MSAA.
-	// (it means we cannot sample from it, we cannot copy from/to it) to save VRAM (and maybe performance too).
-
-	// Create our depth buffer.
-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(resolve_target, false, can_be_storage), get_depth_usage_bits(resolve_target, false, can_be_storage), RD::TEXTURE_SAMPLES_1, Size2i(), 0, 1, true, discard_when_unread);
-
-	// Create our MSAA buffers.
-	if (msaa_3d == RSE::VIEWPORT_MSAA_DISABLED) {
-		texture_samples = RD::TEXTURE_SAMPLES_1;
-	} else {
-		texture_samples = msaa_to_samples(msaa_3d);
-		if (can_be_storage) {
+	// The mobile renderer makes each of these when it is first asked for (RetroXR): a pass drawn straight into the
+	// render target reads none of them, and at a headset's size they are ~150 MB nothing ever touched.
+	if (can_be_storage) {
+		ensure_internal_texture();
+		ensure_depth_texture();
+		if (msaa_3d != RSE::VIEWPORT_MSAA_DISABLED) {
 			get_color_msaa();
-		} // Else made when first asked for: a pass drawn straight into the render target uses get_color_msaa_direct() instead.
-		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, get_depth_format(false, true, can_be_storage), get_depth_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
+			get_depth_msaa();
+		}
 	}
 
 	// VRS (note, our vrs object will only be set if VRS is supported)
@@ -242,6 +228,7 @@ void RenderSceneBuffersRD::configure_for_reflections(const Size2i p_reflection_s
 	use_debanding = false;
 	frame_generation = false;
 	view_count = 1;
+	scene_buffers_configured = false;
 
 	// cleanout any old buffers we had.
 	cleanup();
@@ -618,6 +605,37 @@ Ref<RenderBufferCustomDataRD> RenderSceneBuffersRD::get_custom_data(const String
 
 // Depth texture
 
+void RenderSceneBuffersRD::ensure_internal_texture() {
+	if (!scene_buffers_configured || has_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR)) {
+		return;
+	}
+	const bool resolve_target = msaa_3d != RSE::VIEWPORT_MSAA_DISABLED;
+	// On the mobile renderer (the one that cannot use storage) the colour and
+	// depth buffers are marked discardable: the render graph then stores an
+	// attachment at the end of a pass only when a later command reads it, and
+	// on the subpass tonemap path nothing does. Otherwise both are written back
+	// to memory every frame - at a 2940x3080 stereo eye buffer that is two 72 MB
+	// stores for nobody, measured at ~3 ms of a 5.9 ms empty frame on a Quest 3.
+	create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR, get_base_data_format(), get_color_usage_bits(resolve_target, false, can_be_storage), RD::TEXTURE_SAMPLES_1, Size2i(), 0, 1, true, !can_be_storage);
+}
+
+void RenderSceneBuffersRD::ensure_depth_texture() {
+	if (!scene_buffers_configured || has_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH)) {
+		return;
+	}
+	const bool resolve_target = msaa_3d != RSE::VIEWPORT_MSAA_DISABLED;
+	create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(resolve_target, false, can_be_storage), get_depth_usage_bits(resolve_target, false, can_be_storage), RD::TEXTURE_SAMPLES_1, Size2i(), 0, 1, true, !can_be_storage);
+}
+
+RID RenderSceneBuffersRD::get_depth_msaa() {
+	ERR_FAIL_COND_V(msaa_3d == RSE::VIEWPORT_MSAA_DISABLED, RID());
+
+	if (!has_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA)) {
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, get_depth_format(false, true, can_be_storage), get_depth_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
+	}
+	return get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA);
+}
+
 bool RenderSceneBuffersRD::has_depth_texture() {
 	if (render_target.is_null()) {
 		// not applicable when there is no render target (likely this is for a reflection probe)
@@ -629,7 +647,7 @@ bool RenderSceneBuffersRD::has_depth_texture() {
 	if (depth.is_valid()) {
 		return true;
 	} else {
-		return has_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH);
+		return scene_buffers_configured;
 	}
 }
 
@@ -644,6 +662,7 @@ RID RenderSceneBuffersRD::get_depth_texture() {
 	if (depth.is_valid()) {
 		return depth;
 	} else {
+		ensure_depth_texture();
 		return get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH);
 	}
 }
@@ -654,6 +673,7 @@ RID RenderSceneBuffersRD::get_depth_texture(const uint32_t p_layer) {
 	if (depth_slice.is_valid()) {
 		return depth_slice;
 	} else {
+		ensure_depth_texture();
 		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, p_layer, 0);
 	}
 }
@@ -682,11 +702,33 @@ RID RenderSceneBuffersRD::get_color_msaa_direct(RD::DataFormat p_target_format, 
 	tf.height = internal_size.y;
 	tf.array_layers = view_count;
 	tf.samples = texture_samples;
-	tf.usage_bits = get_color_usage_bits(false, true, can_be_storage);
+	// Resolved within the pass and read by nothing after it.
+	tf.usage_bits = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_TRANSIENT_BIT;
 	tf.is_discardable = true;
 	tf.is_subsampled = p_subsampled;
 
 	return create_texture_from_format(RB_SCOPE_BUFFERS, p_subsampled ? RB_TEX_COLOR_MSAA_DIRECT_SUBSAMPLED : RB_TEX_COLOR_MSAA_DIRECT, tf);
+}
+
+// The depth buffer of a pass drawn straight into the render target. That pass is one draw list and nothing reads its
+// depth afterwards (reading the depth texture rules the direct pass out), so it can live in tile memory alone.
+RID RenderSceneBuffersRD::get_depth_direct(bool p_subsampled) {
+	const bool use_msaa = (msaa_3d != RSE::VIEWPORT_MSAA_DISABLED);
+
+	RD::TextureFormat tf;
+	tf.format = get_depth_format(false, use_msaa, can_be_storage);
+	if (view_count > 1) {
+		tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+	}
+	tf.width = internal_size.x;
+	tf.height = internal_size.y;
+	tf.array_layers = view_count;
+	tf.samples = texture_samples;
+	tf.usage_bits = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_TRANSIENT_BIT;
+	tf.is_discardable = true;
+	tf.is_subsampled = p_subsampled;
+
+	return create_texture_from_format(RB_SCOPE_BUFFERS, p_subsampled ? RB_TEX_DEPTH_DIRECT_SUBSAMPLED : RB_TEX_DEPTH_DIRECT, tf);
 }
 
 // Subsampled textures.

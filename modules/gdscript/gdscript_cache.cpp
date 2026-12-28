@@ -145,13 +145,7 @@ GDScriptParserRef::~GDScriptParserRef() {
 
 GDScriptCache *GDScriptCache::singleton = nullptr;
 
-SafeBinaryMutex<GDScriptCache::BINARY_MUTEX_TAG> &_get_gdscript_cache_mutex() {
-	return GDScriptCache::mutex;
-}
-
-template <>
-thread_local SafeBinaryMutex<GDScriptCache::BINARY_MUTEX_TAG>::TLSData SafeBinaryMutex<GDScriptCache::BINARY_MUTEX_TAG>::tls_data(_get_gdscript_cache_mutex());
-SafeBinaryMutex<GDScriptCache::BINARY_MUTEX_TAG> GDScriptCache::mutex;
+LendableMutex GDScriptCache::mutex;
 
 void GDScriptCache::move_script(const String &p_from, const String &p_to) {
 	if (singleton == nullptr || p_from == p_to || p_from.is_empty()) {
@@ -381,13 +375,9 @@ Ref<GDScript> GDScriptCache::get_full_script(const String &p_path, Error &r_erro
 		}
 	}
 
-	// Allowing lifting the lock might cause a script to be reloaded multiple times,
-	// which, as a last resort deadlock prevention strategy, is a good tradeoff.
-	{
-		uint32_t allowance_id = WorkerThreadPool::thread_enter_unlock_allowance_zone(singleton->mutex);
-		r_error = script->reload(true);
-		WorkerThreadPool::thread_exit_unlock_allowance_zone(allowance_id);
-	}
+	// RetroXR: this used to let the lock go in the WorkerThreadPool's waits, where any thread could then find the script
+	// half compiled, and in no other wait. See LendableMutex.
+	r_error = script->reload(true);
 
 finish:
 	singleton->full_gdscript_cache[p_path] = script;
