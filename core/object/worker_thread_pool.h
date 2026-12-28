@@ -119,6 +119,7 @@ private:
 		bool pre_exited_languages : 1;
 		bool exited_languages : 1;
 		bool has_pump_task : 1; // Threads can only have one pump task.
+		bool takes_only_awaited : 1; // RetroXR: while it waits. See _wait_collaboratively().
 		Task *current_task = nullptr;
 		Task *awaited_task = nullptr; // Null if not awaiting the condition variable, or special value (YIELDING).
 		ConditionVariable cond_var;
@@ -129,7 +130,8 @@ private:
 				yield_is_over(false),
 				pre_exited_languages(false),
 				exited_languages(false),
-				has_pump_task(false) {}
+				has_pump_task(false),
+				takes_only_awaited(false) {}
 	};
 
 	TightLocalVector<ThreadData> threads;
@@ -183,6 +185,8 @@ private:
 
 	bool _try_promote_low_priority_task();
 	bool _take_queued_task(Task *p_task);
+	Task *_find_queued_task_of(const Group *p_group);
+	static bool _caller_must_not_nest();
 
 	static WorkerThreadPool *singleton;
 
