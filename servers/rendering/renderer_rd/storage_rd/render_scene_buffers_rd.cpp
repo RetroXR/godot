@@ -702,8 +702,7 @@ RID RenderSceneBuffersRD::get_color_msaa_direct(RD::DataFormat p_target_format, 
 	tf.height = internal_size.y;
 	tf.array_layers = view_count;
 	tf.samples = texture_samples;
-	// Resolved within the pass and read by nothing after it.
-	tf.usage_bits = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_TRANSIENT_BIT;
+	tf.usage_bits = get_color_msaa_direct_usage_bits();
 	tf.is_discardable = true;
 	tf.is_subsampled = p_subsampled;
 
@@ -724,7 +723,7 @@ RID RenderSceneBuffersRD::get_depth_direct(bool p_subsampled) {
 	tf.height = internal_size.y;
 	tf.array_layers = view_count;
 	tf.samples = texture_samples;
-	tf.usage_bits = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_TRANSIENT_BIT;
+	tf.usage_bits = get_depth_direct_usage_bits();
 	tf.is_discardable = true;
 	tf.is_subsampled = p_subsampled;
 
@@ -911,6 +910,15 @@ RD::DataFormat RenderSceneBuffersRD::get_depth_format(bool p_resolve, bool p_msa
 
 		return RD::get_singleton()->texture_is_format_supported_for_usage(preferred_formats[0], get_depth_usage_bits(p_resolve, p_msaa, p_storage)) ? preferred_formats[0] : preferred_formats[1];
 	}
+}
+
+uint32_t RenderSceneBuffersRD::get_color_msaa_direct_usage_bits() {
+	// Resolved within the pass and read by nothing after it.
+	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_TRANSIENT_BIT;
+}
+
+uint32_t RenderSceneBuffersRD::get_depth_direct_usage_bits() {
+	return RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_TRANSIENT_BIT;
 }
 
 RSE::ViewportMSAA RenderSceneBuffersRD::get_nearest_supported_msaa(RSE::ViewportMSAA p_msaa, RD::DataFormat p_format, uint32_t p_usage_bits) {

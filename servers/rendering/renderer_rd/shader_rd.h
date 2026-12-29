@@ -242,6 +242,9 @@ public:
 	bool version_is_group_compiled(RID p_version, int p_group);
 
 	bool version_free(RID p_version);
+	// Render thread only: frees what was compiled from the code version_set_code() has replaced. Left to the first use of
+	// the new code, a pool thread may get there first, and it cannot free.
+	void version_free_replaced(RID p_version);
 
 	// Enable/disable variants for things that you know won't be used at engine initialization time .
 	void set_variant_enabled(int p_variant, bool p_enabled);
