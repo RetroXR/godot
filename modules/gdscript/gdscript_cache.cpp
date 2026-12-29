@@ -35,8 +35,11 @@
 #include "gdscript_compiler.h"
 #include "gdscript_parser.h"
 
+#include "core/config/engine.h"
 #include "core/io/file_access.h"
+#include "core/io/file_access_pack.h"
 #include "core/io/resource_loader.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/rb_set.h"
 #include "core/templates/vector.h"
 
@@ -85,11 +88,11 @@ Error GDScriptParserRef::raise_status(Status p_new_status) {
 				if (remapped_path.has_extension("gdc")) {
 					Vector<uint8_t> tokens = GDScriptCache::get_binary_tokens(remapped_path);
 					source_hash = hash_djb2_buffer(tokens.ptr(), tokens.size());
-					result = get_parser()->parse_binary(tokens, path);
+					result = get_parser()->parse_binary(tokens, path, GDScriptCache::keeps_function_bodies());
 				} else {
 					String source = GDScriptCache::get_source_code(remapped_path);
 					source_hash = source.hash();
-					result = get_parser()->parse(source, path, false);
+					result = get_parser()->parse(source, path, false, true, GDScriptCache::keeps_function_bodies());
 				}
 			} break;
 			case PARSED: {
@@ -101,6 +104,7 @@ Error GDScriptParserRef::raise_status(Status p_new_status) {
 				result = get_analyzer()->resolve_interface();
 			} break;
 			case INTERFACE_SOLVED: {
+				ERR_FAIL_COND_V_MSG(!GDScriptCache::keeps_function_bodies(), ERR_UNAVAILABLE, vformat(R"(The function bodies of "%s" are only kept in the editor.)", path));
 				status = FULLY_SOLVED;
 				result = get_analyzer()->resolve_body();
 			} break;
@@ -146,6 +150,39 @@ GDScriptParserRef::~GDScriptParserRef() {
 GDScriptCache *GDScriptCache::singleton = nullptr;
 
 LendableMutex GDScriptCache::mutex;
+
+// A parser in this cache tells other scripts what members a script has. Compiling the script itself parses it again, in
+// GDScript::reload(). So only code completion ever asks for the bodies here, and in a game they were most of the memory
+// the parsers took, for as long as it ran: scripts that name each other keep each other's parsers alive.
+bool GDScriptCache::keeps_function_bodies() {
+	return Engine::get_singleton()->is_editor_hint();
+}
+
+void GDScriptCache::retain_parser(const Ref<GDScriptParserRef> &p_parser_ref) {
+	// After clear() nothing lets go of them again, and one that is freed with the cache itself reaches for it.
+	if (cleared || keeps_function_bodies() || p_parser_ref->abandoned) {
+		return;
+	}
+	retained_parsers[p_parser_ref->path] = p_parser_ref;
+}
+
+// A pack mounted since may have replaced a file that was already parsed. What is still in use stays, as it would have
+// without `retained_parsers`; the rest is read again when it is next asked for.
+void GDScriptCache::release_parsers_after_mount() {
+	const uint32_t mount_count = PackedData::get_singleton() ? PackedData::get_singleton()->get_mount_count() : 0;
+	if (retained_mount_count == mount_count) {
+		return;
+	}
+	retained_mount_count = mount_count;
+
+	// Freeing a parser can free others and call remove_parser(), so not while iterating the map.
+	LocalVector<Ref<GDScriptParserRef>> released;
+	released.reserve(retained_parsers.size());
+	for (const KeyValue<String, Ref<GDScriptParserRef>> &E : retained_parsers) {
+		released.push_back(E.value);
+	}
+	retained_parsers.clear();
+}
 
 void GDScriptCache::move_script(const String &p_from, const String &p_to) {
 	if (singleton == nullptr || p_from == p_to || p_from.is_empty()) {
@@ -211,6 +248,7 @@ Ref<GDScriptParserRef> GDScriptCache::get_parser(const String &p_path, GDScriptP
 		singleton->dependencies[p_owner].insert(p_path);
 		singleton->parser_inverse_dependencies[p_path].insert(p_owner);
 	}
+	singleton->release_parsers_after_mount();
 	if (singleton->parser_map.has(p_path)) {
 		ref = Ref<GDScriptParserRef>(singleton->parser_map[p_path]);
 		if (ref.is_null()) {
@@ -228,6 +266,9 @@ Ref<GDScriptParserRef> GDScriptCache::get_parser(const String &p_path, GDScriptP
 		singleton->parser_map[p_path] = ref.ptr();
 	}
 	r_error = ref->raise_status(p_status);
+	if (r_error == OK) {
+		singleton->retain_parser(ref);
+	}
 
 	return ref;
 }
@@ -244,6 +285,12 @@ void GDScriptCache::remove_parser(const String &p_path) {
 		GDScriptParserRef *parser_ref = singleton->parser_map[p_path];
 		parser_ref->abandoned = true;
 		singleton->abandoned_parser_map[p_path].push_back(parser_ref->get_instance_id());
+	}
+
+	Ref<GDScriptParserRef> released;
+	if (HashMap<String, Ref<GDScriptParserRef>>::Iterator E = singleton->retained_parsers.find(p_path)) {
+		released = E->value; // Freed on the way out, once nothing here is being changed.
+		singleton->retained_parsers.remove(E);
 	}
 
 	// Can't clear the parser because some other parser might be currently using it in the chain of calls.
@@ -481,6 +528,7 @@ void GDScriptCache::clear() {
 	}
 
 	parser_map_refs.clear();
+	singleton->retained_parsers.clear();
 	singleton->shallow_gdscript_cache.clear();
 	singleton->full_gdscript_cache.clear();
 	singleton->static_gdscript_cache.clear();

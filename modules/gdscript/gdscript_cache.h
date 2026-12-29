@@ -86,6 +86,10 @@ class GDScriptCache {
 	// String key is full path.
 	HashMap<String, GDScriptParserRef *> parser_map;
 	HashMap<String, Vector<ObjectID>> abandoned_parser_map;
+	// Keeps the parsers of a running game between the scripts that ask for them, or most would be thrown away and made
+	// again for the next one. They hold no function bodies: see retain_parser().
+	HashMap<String, Ref<GDScriptParserRef>> retained_parsers;
+	uint32_t retained_mount_count = 0;
 	HashMap<String, Ref<GDScript>> shallow_gdscript_cache;
 	HashMap<String, Ref<GDScript>> full_gdscript_cache;
 	HashMap<String, Ref<GDScript>> static_gdscript_cache;
@@ -102,6 +106,10 @@ class GDScriptCache {
 	bool cleared = false;
 
 	static LendableMutex mutex;
+
+	static bool keeps_function_bodies();
+	void retain_parser(const Ref<GDScriptParserRef> &p_parser_ref);
+	void release_parsers_after_mount();
 
 public:
 	static void move_script(const String &p_from, const String &p_to);

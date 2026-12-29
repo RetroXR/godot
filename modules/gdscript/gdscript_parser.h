@@ -1384,6 +1384,7 @@ private:
 	String script_path;
 	bool for_completion = false;
 	bool parse_body = true;
+	bool keep_function_bodies = true;
 	bool panic_mode = false;
 	bool can_break = false;
 	bool can_continue = false;
@@ -1605,6 +1606,7 @@ private:
 	ParameterNode *parse_parameter();
 	FunctionNode *parse_function(bool p_is_static);
 	bool parse_function_signature(FunctionNode *p_function, SuiteNode *p_body, const String &p_type, int p_signature_start);
+	void discard_function_body(SuiteNode *p_body, const Node *p_last_kept);
 	SuiteNode *parse_suite(const String &p_context, SuiteNode *p_suite = nullptr, bool p_for_lambda = false);
 	// Annotations
 	AnnotationNode *parse_annotation(uint32_t p_valid_targets);
@@ -1685,8 +1687,8 @@ private:
 #endif // TOOLS_ENABLED
 
 public:
-	Error parse(const String &p_source_code, const String &p_script_path, bool p_for_completion, bool p_parse_body = true);
-	Error parse_binary(const Vector<uint8_t> &p_binary, const String &p_script_path);
+	Error parse(const String &p_source_code, const String &p_script_path, bool p_for_completion, bool p_parse_body = true, bool p_keep_function_bodies = true);
+	Error parse_binary(const Vector<uint8_t> &p_binary, const String &p_script_path, bool p_keep_function_bodies = true);
 	ClassNode *get_tree() const { return head; }
 	bool is_tool() const { return _is_tool; }
 	Ref<GDScriptParserRef> get_depended_parser_for(const String &p_path);

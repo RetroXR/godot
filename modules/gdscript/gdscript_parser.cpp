@@ -445,7 +445,7 @@ void GDScriptParser::set_last_completion_call_arg(int p_argument) {
 	completion_call_stack.back()->get().argument = p_argument;
 }
 
-Error GDScriptParser::parse(const String &p_source_code, const String &p_script_path, bool p_for_completion, bool p_parse_body) {
+Error GDScriptParser::parse(const String &p_source_code, const String &p_script_path, bool p_for_completion, bool p_parse_body, bool p_keep_function_bodies) {
 	clear();
 
 	String source = p_source_code;
@@ -453,6 +453,7 @@ Error GDScriptParser::parse(const String &p_source_code, const String &p_script_
 	int cursor_column = -1;
 	for_completion = p_for_completion;
 	parse_body = p_parse_body;
+	keep_function_bodies = p_keep_function_bodies;
 
 	if (p_for_completion) {
 		// Remove cursor sentinel char.
@@ -537,7 +538,9 @@ Error GDScriptParser::parse(const String &p_source_code, const String &p_script_
 	}
 }
 
-Error GDScriptParser::parse_binary(const Vector<uint8_t> &p_binary, const String &p_script_path) {
+Error GDScriptParser::parse_binary(const Vector<uint8_t> &p_binary, const String &p_script_path, bool p_keep_function_bodies) {
+	keep_function_bodies = p_keep_function_bodies;
+
 	GDScriptTokenizerBuffer *buffer_tokenizer = memnew(GDScriptTokenizerBuffer);
 	Error err = buffer_tokenizer->set_code_buffer(p_binary);
 
@@ -1420,7 +1423,9 @@ void GDScriptParser::parse_property_setter(VariableNode *p_variable) {
 			if (p_variable->setter_parameter != nullptr) {
 				SuiteNode *body = alloc_node<SuiteNode>();
 				body->add_local(parameter, function);
+				const Node *last_kept = list;
 				function->body = parse_suite("setter declaration", body);
+				discard_function_body(function->body, last_kept);
 				p_variable->setter = function;
 			}
 			current_function = previous_function;
@@ -1465,7 +1470,9 @@ void GDScriptParser::parse_property_getter(VariableNode *p_variable) {
 			current_function = function;
 
 			SuiteNode *body = alloc_node<SuiteNode>();
+			const Node *last_kept = list;
 			function->body = parse_suite("getter declaration", body);
+			discard_function_body(function->body, last_kept);
 			p_variable->getter = function;
 
 			current_function = previous_function;
@@ -1840,7 +1847,9 @@ GDScriptParser::FunctionNode *GDScriptParser::parse_function(bool p_is_static) {
 		complete_extents(body);
 		function->body = body;
 	} else {
+		const Node *last_kept = list;
 		function->body = parse_suite("function declaration", body);
+		discard_function_body(function->body, last_kept);
 	}
 
 	current_function = previous_function;
@@ -1950,6 +1959,30 @@ bool GDScriptParser::register_annotation(const MethodInfo &p_info, uint32_t p_ta
 
 	valid_annotations[p_info.name] = new_annotation;
 	return true;
+}
+
+// Frees what was parsed inside a function, for a parser that only answers questions about a script's members. The suite
+// itself stays, with what the parser found out about it as a whole (`has_return`). `list` has the newest node first, so
+// everything ahead of `p_last_kept` was made by the body.
+void GDScriptParser::discard_function_body(SuiteNode *p_body, const Node *p_last_kept) {
+	if (keep_function_bodies || p_body == nullptr) {
+		return;
+	}
+	// With an error the script is not used at all. An annotation still waiting at the end of a body goes to the next
+	// member of the class, so it has to outlive the body it was written in.
+	if (!errors.is_empty() || !annotation_stack.is_empty()) {
+		return;
+	}
+
+	p_body->statements.clear();
+	p_body->locals.clear();
+	p_body->locals_indices.clear();
+
+	while (list != p_last_kept) {
+		Node *element = list;
+		list = list->next;
+		memdelete(element);
+	}
 }
 
 GDScriptParser::SuiteNode *GDScriptParser::parse_suite(const String &p_context, SuiteNode *p_suite, bool p_for_lambda) {
