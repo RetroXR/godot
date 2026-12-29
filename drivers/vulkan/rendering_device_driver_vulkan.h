@@ -30,7 +30,10 @@
 
 #pragma once
 
+#include "core/object/ref_counted.h"
+#include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rb_map.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
@@ -485,16 +488,57 @@ public:
 	/**** SHADER ****/
 	/****************/
 private:
+	// A stage as the shader container holds it, usually compressed.
+	struct PackedShaderStage {
+		PackedByteArray code;
+		uint32_t compression_flags = 0;
+		uint32_t decompressed_size = 0;
+	};
+
+	// A stage ready to make pipelines with: its SPIR-V, and what re-spirv worked out about it.
+	class UnpackedShaderStage : public RefCounted {
+		GDSOFTCLASS(UnpackedShaderStage, RefCounted);
+
+	public:
+		BinaryMutex mutex; // Held while the stage is unpacked, so whoever else needs it waits for it instead of repeating it.
+		bool unpacked = false;
+		PackedByteArray spirv;
+		respv::Shader respv_shader;
+	};
+
 	struct ShaderInfo {
 		String name;
 		VkShaderStageFlags vk_push_constant_stages = 0;
 		TightLocalVector<VkPipelineShaderStageCreateInfo> vk_stages_create_info;
 		TightLocalVector<VkDescriptorSetLayout> vk_descriptor_set_layouts;
-		TightLocalVector<respv::Shader> respv_stage_shaders;
+		TightLocalVector<PackedShaderStage> packed_stages; // Only of a shader that is optimized per pipeline, which has no modules of its own.
 		TightLocalVector<Vector<uint8_t>> spirv_stage_bytes;
 		TightLocalVector<uint64_t> original_stage_size;
 		VkPipelineLayout vk_pipeline_layout = VK_NULL_HANDLE;
 	};
+
+	// The stages pipelines were made with last, the most recent first. Unpacked, a stage takes tens of times what it does
+	// packed, and hundreds of shaders stay loaded that no more pipelines are made for.
+	struct UnpackedShaderStageCache {
+		static constexpr uint64_t MAX_SIZE = 32 * 1024 * 1024;
+
+		struct Entry {
+			const ShaderInfo *shader_info = nullptr;
+			uint32_t stage_index = 0;
+			uint64_t size = 0;
+			Ref<UnpackedShaderStage> stage;
+		};
+
+		BinaryMutex mutex;
+		LocalVector<Entry> entries;
+		uint64_t size = 0;
+	};
+
+	UnpackedShaderStageCache unpacked_shader_stages;
+
+	bool _shader_stage_decode(const PackedShaderStage &p_packed_stage, PackedByteArray &r_spirv) const;
+	Ref<UnpackedShaderStage> _shader_stage_unpack(const ShaderInfo *p_shader_info, uint32_t p_stage_index);
+	void _shader_stages_forget(const ShaderInfo *p_shader_info);
 
 public:
 	virtual ShaderID shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) override final;
