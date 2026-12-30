@@ -2020,6 +2020,12 @@ void GDScriptAnalyzer::resolve_function_body(GDScriptParser::FunctionNode *p_fun
 	}
 	p_function->resolved_body = true;
 
+	if (!parser->keep_function_bodies && p_function->source_lambda == nullptr) {
+		// Only the script's members are kept here (see GDScriptCache::get_parser()). The body is checked when the script
+		// itself is compiled, from a tree of its own.
+		return;
+	}
+
 	if (p_function->body->statements.is_empty()) {
 		// Non-abstract functions must have a body.
 		if (p_function->source_lambda != nullptr) {

@@ -77,6 +77,22 @@ private:
 	bool render_directly_to_target = false;
 	bool direct_target_srgb_view = true;
 
+	/* Pipelines made ahead of time */
+
+	// A pass that really draws. Every surface it can see gets its ubershader for it ahead of time.
+	struct PipelinePass {
+		SceneShaderForwardMobile::ShaderVersion version = SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS;
+		RD::FramebufferFormatID framebuffer_format = RD::INVALID_FORMAT_ID;
+		uint32_t visible_layers = 0xFFFFFFFF;
+		bool uses_lightmaps = false;
+
+		// Whether what is ready for this pass is ready for p_other as well.
+		bool covers(const PipelinePass &p_other) const {
+			return version == p_other.version && framebuffer_format == p_other.framebuffer_format && (p_other.visible_layers & ~visible_layers) == 0 && (uses_lightmaps || !p_other.uses_lightmaps);
+		}
+		static void merge(LocalVector<PipelinePass> &r_passes, const PipelinePass &p_pass);
+	};
+
 	/* Render Buffer */
 
 	class RenderBufferDataForwardMobile : public RenderBufferCustomDataRD {
@@ -98,6 +114,17 @@ private:
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override;
 
 		RID get_motion_vectors_fb();
+
+		// The passes this view draws. Every surface is prepared for them once it draws in consecutive frames (it is in
+		// pipeline_views then), for as long as its viewport exists. A view that draws now and then has only what it
+		// shows prepared.
+		LocalVector<PipelinePass> pipeline_passes;
+		uint64_t last_drawn_frame = 0;
+		SelfList<RenderBufferDataForwardMobile> pipeline_view_element;
+
+		RenderBufferDataForwardMobile() :
+				pipeline_view_element(this) {}
+		~RenderBufferDataForwardMobile();
 
 	private:
 		RenderSceneBuffersRD *render_buffers = nullptr;
@@ -610,6 +637,7 @@ protected:
 		virtual void _mark_dirty() override;
 
 		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
+		virtual void set_layer_mask(uint32_t p_layer_mask) override;
 		virtual void set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) override;
 		virtual void set_lightmap_capture(const Color *p_sh9) override;
 
@@ -705,59 +733,33 @@ public:
 		bool uses_transparent = false;
 		bool uses_depth = false;
 		bool can_use_lightmap = false;
+		uint32_t layer_mask = 1; // What an instance starts with, for a mesh that has none yet.
 	};
 
-	struct GlobalPipelineData {
-		union {
-			uint64_t key;
+	SelfList<RenderBufferDataForwardMobile>::List pipeline_views; // The views that keep drawing.
+	LocalVector<PipelinePass> pipeline_shared_passes; // Those of no view in particular: shadows and reflection probes.
+	bool pipeline_passes_changed = false;
 
-			struct {
-				uint32_t texture_samples : 3;
-				uint32_t target_samples : 3;
-				uint32_t use_reflection_probes : 1;
-				uint32_t use_lightmaps : 1;
-				uint32_t use_multiview : 1;
-				uint32_t use_16_bit_shadows : 1;
-				uint32_t use_32_bit_shadows : 1;
-				uint32_t use_shadow_cubemaps : 1;
-				uint32_t use_shadow_dual_paraboloid : 1;
-				uint32_t use_vrs : 1;
-				uint32_t use_subpass_post_pass : 1;
-				uint32_t use_separate_post_pass : 1;
-				uint32_t use_hdr_render_target : 1;
-				uint32_t use_ldr_render_target : 1;
-				uint32_t use_direct_pass : 1;
-				uint32_t use_direct_pass_multiview : 1;
-				// The same for a render target that draws into a texture the renderer did not make, such as an
-				// OpenXR swapchain. A framebuffer format includes the usage flags of its attachments, so
-				// pipelines made for the renderer's own render targets do not fit such a texture.
-				uint32_t use_override_direct_pass : 1;
-				uint32_t use_override_direct_pass_multiview : 1;
-				uint32_t use_override_subpass_post_pass : 1;
-				uint32_t use_override_subpass_post_pass_multiview : 1;
-				uint32_t override_target_has_srgb_view : 1;
-				uint32_t override_target_format : 16; // The last such texture's.
-				uint32_t override_target_usage : 16;
-			};
-		};
-	};
-	static_assert(sizeof(GlobalPipelineData) == sizeof(uint64_t), "The key must cover every field.");
-
-	GlobalPipelineData global_pipeline_data_compiled = {};
-	GlobalPipelineData global_pipeline_data_required = {};
+	// All of the above in one list, which threads that load meshes read too.
+	Mutex pipeline_passes_mutex;
+	LocalVector<PipelinePass> pipeline_passes;
+	bool pipeline_view_known = false;
+	LocalVector<PipelinePass> pipeline_expected_passes; // Until a view has drawn: the main viewport's, by the project settings. Never changes.
 
 	typedef Pair<SceneShaderForwardMobile::ShaderData *, SceneShaderForwardMobile::ShaderData::PipelineKey> ShaderPipelinePair;
 
-	void _update_global_pipeline_data_requirements_from_project();
-	void _update_global_pipeline_data_requirements_from_light_storage();
-	void _update_global_pipeline_data_requirements_from_render_target(RID p_render_target, bool p_direct, bool p_direct_srgb, uint32_t p_view_count);
+	void _find_expected_pipeline_passes();
+	void _get_pipeline_passes(LocalVector<PipelinePass> &r_passes);
+	bool _update_pipeline_passes();
+	void _pipeline_view_drawn(RenderBufferDataForwardMobile *p_view, const RenderDataRD *p_render_data, RID p_framebuffer, RID p_separate_framebuffer);
+	void _pipeline_shared_pass_drawn(const PipelinePass &p_pass);
 	void _geometry_instance_add_surface_with_material(GeometryInstanceForwardMobile *ginstance, uint32_t p_surface, SceneShaderForwardMobile::MaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh);
 	void _geometry_instance_add_surface_with_material_chain(GeometryInstanceForwardMobile *ginstance, uint32_t p_surface, SceneShaderForwardMobile::MaterialData *p_material, RID p_mat_src, RID p_mesh);
 	void _geometry_instance_add_surface(GeometryInstanceForwardMobile *ginstance, uint32_t p_surface, RID p_material, RID p_mesh);
 	void _geometry_instance_update(RenderGeometryInstance *p_geometry_instance);
 	void _mesh_compile_pipeline_for_surface(SceneShaderForwardMobile::ShaderData *p_shader, void *p_mesh_surface, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardMobile::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
-	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
-	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
+	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const LocalVector<PipelinePass> &p_passes, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
+	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const LocalVector<PipelinePass> &p_passes);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
 
@@ -783,8 +785,6 @@ public:
 	virtual String get_name() const override;
 
 	virtual bool free(RID p_rid) override;
-
-	virtual void update() override;
 
 	virtual void base_uniforms_changed() override;
 

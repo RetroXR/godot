@@ -35,6 +35,8 @@
 #include "gdscript_test_runner.h"
 
 #include "core/io/file_access.h"
+#include "core/io/file_access_pack.h"
+#include "core/io/pck_packer.h"
 #include "core/io/resource_loader.h"
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
@@ -54,7 +56,22 @@ public:
 	static bool has_full(String p_path) {
 		return GDScriptCache::singleton->full_gdscript_cache.has(p_path);
 	}
+
+	static bool has_retained_parser(String p_path) {
+		return GDScriptCache::singleton->retained_parsers.has(p_path);
+	}
 };
+
+inline void write_script(const String &p_path, const String &p_source) {
+	Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::WRITE);
+	REQUIRE(file.is_valid());
+	file->store_string(p_source);
+}
+
+inline const GDScriptParser::FunctionNode *find_function(const Ref<GDScriptParserRef> &p_parser_ref, const StringName &p_name) {
+	const GDScriptParser::ClassNode *tree = p_parser_ref->get_parser()->get_tree();
+	return tree->has_function(p_name) ? tree->get_member(p_name).function : nullptr;
+}
 
 // TODO: Handle some cases failing on release builds. See: https://github.com/godotengine/godot/pull/88452
 #ifdef TOOLS_ENABLED
@@ -111,6 +128,103 @@ TEST_CASE("[Modules][GDScript] Loading keeps ResourceCache and GDScriptCache in 
 	CHECK(ResourceCache::has(path));
 	CHECK(!TestGDScriptCacheAccessor::has_shallow(path));
 	CHECK(TestGDScriptCacheAccessor::has_full(path));
+}
+
+TEST_CASE("[Modules][GDScript] A running game keeps only the members of the scripts others depend on") {
+	GDScriptLanguage::get_singleton()->init();
+	const String base_path = TestUtils::get_temp_path("gdscript_cache_base.gd");
+	const String child_path = TestUtils::get_temp_path("gdscript_cache_child.gd");
+
+	// The annotation at the end of `trailing` belongs to the function after it, and has to outlive the body it stands in.
+	write_script(base_path, R"(extends RefCounted
+var doubled: int:
+	get:
+		var twice := 21 * 2
+		return twice
+var pick := func(a: int) -> int: return a + 1
+func answer(offset := 1) -> int:
+	var total := 40
+	for i in 1:
+		total += offset
+	return total
+func trailing():
+	pass
+	@warning_ignore("unused_parameter")
+func after(unused):
+	return "after"
+)");
+	write_script(child_path, vformat(R"(extends "%s"
+func run() -> Array:
+	return [answer(2), super.answer(), doubled, pick.call(4), after(0)]
+)",
+									 base_path));
+
+	Error err = OK;
+	Ref<GDScript> child = ResourceLoader::load(child_path, "", ResourceFormatLoader::CACHE_MODE_REUSE, &err);
+	REQUIRE(err == OK);
+	REQUIRE(child.is_valid());
+
+	{
+		Ref<RefCounted> instance = memnew(RefCounted);
+		instance->set_script(child);
+		const Array result = instance->call("run");
+		CHECK(result == Array({ 42, 41, 42, 5, "after" }));
+	}
+
+	CHECK(TestGDScriptCacheAccessor::has_retained_parser(base_path));
+	{
+		Ref<GDScriptParserRef> base_parser = GDScriptCache::get_parser(base_path, GDScriptParserRef::INTERFACE_SOLVED, err);
+		REQUIRE(err == OK);
+		const GDScriptParser::FunctionNode *answer = find_function(base_parser, "answer");
+		REQUIRE(answer != nullptr);
+		CHECK(answer->parameters.size() == 1);
+		CHECK(answer->body->statements.is_empty());
+		CHECK(answer->body->has_return);
+
+		ERR_PRINT_OFF;
+		GDScriptCache::get_parser(base_path, GDScriptParserRef::FULLY_SOLVED, err);
+		ERR_PRINT_ON;
+		CHECK_MESSAGE(err == ERR_UNAVAILABLE, "Asking for bodies that were not kept has to fail, not to find empty ones.");
+	}
+
+	// A pack mounted since may hold another version of any file, so everything not in use is read again.
+	{
+		const String lone_path = TestUtils::get_temp_path("gdscript_cache_lone.gd");
+		write_script(lone_path, "extends RefCounted\nfunc before() -> int:\n\treturn 1\n");
+		GDScriptCache::get_parser(lone_path, GDScriptParserRef::PARSED, err);
+		REQUIRE(err == OK);
+		CHECK(TestGDScriptCacheAccessor::has_retained_parser(lone_path));
+
+		write_script(lone_path, "extends RefCounted\nfunc behind() -> int:\n\treturn 1\n");
+		const String pack_path = TestUtils::get_temp_path("gdscript_cache.pck");
+		Ref<PCKPacker> packer;
+		packer.instantiate();
+		REQUIRE(packer->pck_start(pack_path) == OK);
+		REQUIRE(packer->add_file("res://gdscript_cache_unrelated.gd", lone_path) == OK);
+		REQUIRE(packer->flush() == OK);
+		REQUIRE(PackedData::get_singleton()->add_pack(pack_path, true, 0) == OK);
+
+		Ref<GDScriptParserRef> lone_parser = GDScriptCache::get_parser(lone_path, GDScriptParserRef::PARSED, err);
+		REQUIRE(err == OK);
+		CHECK(find_function(lone_parser, "behind") != nullptr);
+		CHECK(find_function(lone_parser, "before") == nullptr);
+		PackedData::get_singleton()->remove_path("res://gdscript_cache_unrelated.gd");
+	}
+
+	// A script that is loaded again from a file that changed is parsed again.
+	{
+		GDScriptCache::get_parser(base_path, GDScriptParserRef::PARSED, err);
+		REQUIRE(err == OK);
+		CHECK(TestGDScriptCacheAccessor::has_retained_parser(base_path));
+
+		write_script(base_path, "extends RefCounted\nfunc other() -> int:\n\treturn 7\n");
+		ResourceLoader::load(base_path, "", ResourceFormatLoader::CACHE_MODE_IGNORE, &err); // The mode that reads the file again.
+		CHECK(err == OK);
+		Ref<GDScriptParserRef> base_parser = GDScriptCache::get_parser(base_path, GDScriptParserRef::PARSED, err);
+		REQUIRE(err == OK);
+		CHECK(find_function(base_parser, "other") != nullptr);
+		CHECK(find_function(base_parser, "answer") == nullptr);
+	}
 }
 
 TEST_CASE("[Modules][GDScript] Validate built-in API") {
